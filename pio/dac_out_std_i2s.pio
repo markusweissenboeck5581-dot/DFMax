@@ -1,0 +1,105 @@
+; SPDX-FileCopyrightText: 2026 Markus Weissenböck
+; SPDX-License-Identifier: LicenseRef-AllRightsReserved-NonCommercial
+
+; =============================================================================
+; DFMax - Standard Philips I2S Output (32-BCK or 64-BCK frame, SE or Dual-Mono BAL)
+;
+; 1-BCK WS lead delay, MSB first, 2's complement, BCK rising edge latches data.
+; Exact 44.1 kHz coherent dividers at 381 MHz (1080 clk_sys / sample):
+;   - 32-BCK (16-bit slots):  64 PIO cyc/sample -> div 16.875 exact
+;   - 64-BCK (32-bit slots): 128 PIO cyc/sample -> div  8.4375 exact
+;
+; Pins:
+;   SE  (out 1): DATA (GP6), BCK (GP14), WS (GP15)
+;   BAL (out 2): +L/!L (GP6), +R/!R (GP7), BCK (GP14), WS (GP15)
+; =============================================================================
+
+.program dac_out_std_i2s_se
+.side_set 2
+
+public entry_point:
+    mov x, y             side 0b01      ; Start-Sync: WS=0, BCK=1 (1-BCK I2S lead)
+.wrap_target
+left_bits:
+    out pins, 1          side 0b00      ; WS=0, BCK=0, shift L bit
+    jmp x-- left_bits    side 0b01      ; WS=0, BCK=1 (slot_bits - 1 clocks)
+    out pins, 1          side 0b10      ; WS=1 (1 BCK before R MSB), L LSB
+    mov x, y             side 0b11      ; WS=1, BCK=1, reload X
+right_bits:
+    out pins, 1          side 0b10      ; WS=1, BCK=0, shift R bit
+    jmp x-- right_bits   side 0b11      ; WS=1, BCK=1 (slot_bits - 1 clocks)
+    out pins, 1          side 0b00      ; WS=0 (1 BCK before L MSB), R LSB
+    mov x, y             side 0b01      ; WS=0, BCK=1, reload X
+.wrap
+
+.program dac_out_std_i2s_bal
+.side_set 2
+
+public entry_point:
+    mov x, y             side 0b01      ; Start-Sync: WS=0, BCK=1
+.wrap_target
+pos_bits:
+    out pins, 2          side 0b00      ; WS=0: +L / +R
+    jmp x-- pos_bits     side 0b01
+    out pins, 2          side 0b10      ; WS=1 (1 BCK before !MSB)
+    mov x, y             side 0b11
+neg_bits:
+    out pins, 2          side 0b10      ; WS=1: !L / !R
+    jmp x-- neg_bits     side 0b11
+    out pins, 2          side 0b00      ; WS=0 (1 BCK before +MSB)
+    mov x, y             side 0b01
+.wrap
+
+% c-sdk {
+#include "hardware/pio.h"
+#include "hardware/clocks.h"
+
+static inline void dac_out_std_i2s_se_program_init(PIO pio, uint sm, uint offset,
+                                                   uint data_pin, uint bcko_pin,
+                                                   uint8_t slot_bits, uint32_t osr_fs_hz) {
+    pio_sm_config c = dac_out_std_i2s_se_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, data_pin, 1);
+    sm_config_set_sideset_pins(&c, bcko_pin);
+    sm_config_set_out_shift(&c, false, true, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+
+    pio_gpio_init(pio, data_pin);
+    pio_gpio_init(pio, bcko_pin);
+    pio_gpio_init(pio, bcko_pin + 1u);
+    pio_sm_set_consecutive_pindirs(pio, sm, data_pin, 1, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, bcko_pin, 2, true);
+
+    const uint32_t total_cycles = 4u * (uint32_t)slot_bits;
+    float div = (float)clock_get_hz(clk_sys) / ((float)total_cycles * (float)osr_fs_hz);
+    sm_config_set_clkdiv(&c, div);
+
+    pio_sm_init(pio, sm, offset + dac_out_std_i2s_se_offset_entry_point, &c);
+    pio_sm_exec(pio, sm, pio_encode_set(pio_y, (uint)(slot_bits - 2u)));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_x, pio_y));
+}
+
+static inline void dac_out_std_i2s_bal_program_init(PIO pio, uint sm, uint offset,
+                                                    uint dol_pin, uint bcko_pin,
+                                                    uint8_t slot_bits, uint32_t osr_fs_hz) {
+    pio_sm_config c = dac_out_std_i2s_bal_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, dol_pin, 2);
+    sm_config_set_sideset_pins(&c, bcko_pin);
+    sm_config_set_out_shift(&c, false, true, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+
+    pio_gpio_init(pio, dol_pin);
+    pio_gpio_init(pio, dol_pin + 1u);
+    pio_gpio_init(pio, bcko_pin);
+    pio_gpio_init(pio, bcko_pin + 1u);
+    pio_sm_set_consecutive_pindirs(pio, sm, dol_pin, 2, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, bcko_pin, 2, true);
+
+    const uint32_t total_cycles = 4u * (uint32_t)slot_bits;
+    float div = (float)clock_get_hz(clk_sys) / ((float)total_cycles * (float)osr_fs_hz);
+    sm_config_set_clkdiv(&c, div);
+
+    pio_sm_init(pio, sm, offset + dac_out_std_i2s_bal_offset_entry_point, &c);
+    pio_sm_exec(pio, sm, pio_encode_set(pio_y, (uint)(slot_bits - 2u)));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_x, pio_y));
+}
+%}

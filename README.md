@@ -1,0 +1,25 @@
+# DFMax — Heritage Multibit & R-2R Digital Filter (RP2350 / Pico 2)
+
+Dedicated standalone fixed-point oversampling filter and deterministic PIO output engine for **heritage Multibit, R-2R, and hardware-strapped PCM DACs**. Branched cleanly from `DSPMax` (`9aae9dc`); modern Delta-Sigma DACs with SPI/I²C register control live in sibling project **`DFUni`**.
+
+See [`docs/DFMAX_SPEC.md`](docs/DFMAX_SPEC.md) for the full architecture specification and [`GPIO_PINOUT.md`](GPIO_PINOUT.md) for the RP2350 Pico 2 pinout.
+
+## Project Family
+
+| Repository | Scope |
+|---|---|
+| [DSP_max](https://github.com/markusweissenboeck5581-dot/DSP_max) | Original baseline (kept intact) |
+| **[DFMax](https://github.com/markusweissenboeck5581-dot/DFMax)** | Heritage Multibit & R-2R Digital Filter *(this repository)* |
+| [DFUni](https://github.com/markusweissenboeck5581-dot/DFUni) | Modern Delta-Sigma DAC Controller (`|THD+N| >= 100 dB`, `I2C1`/`SPI1`) |
+
+## Highlights
+- **Source → Target (DAC) → DSP & Audio → System** UI structure (`128×64` SSD1309 OLED + rotary encoder + USART CLI).
+- **30 Multibit Targets (5 vendors):** Philips (`TDA1540/1541/1541A/1387/1543/1543A/1545A/1549`), Burr-Brown (`PCM56P/58P/61P/63P/1700/1701/1702/1704`), Analog Devices (`AD1851/1856/1860/1861/1862/1864/1865`), NPC (`SM5861AP/5864AP/5865CM`), and Other/R-2R (`D20400A/LC78815/uPD6376/Generic R-2R`).
+- **4 Output Topologies:** `Normal / SE / SIM`, `Balanced` (4-wire `±L/±R` or 2-wire Dual-Mono), `Staggered` (Sony CXD1244S 8Fs), and `Staggered Balanced` (4-wire lock-step 8Fs).
+- **Selectable Interfaces:** `BB-RJ`, `SIM OB`, `STAG`, `STD I2S`, `STD LJ`, `STD RJ` — all maintaining exact `1080 clk_sys/sample` 44.1 kHz coherence at `381 MHz`.
+- **All 7 Audiophile FIR Filters Active:** `Lin Sharp 255T`, `Lin Slow 63T`, `Apodizing 127T`, `MinPh Sharp 96T`, `MinPh Slow 48T`, `Low Disp 64T`, `Super Slow 8T`.
+- **Strict Spec Enforcement (`dac_enforce_spec()`):** Only datasheet-valid interfaces, topologies, word widths, OSRs, MCLK locks, and DEM options can be selected.
+
+## Validation
+- Host UBSan tests: `wsl.exe -d Ubuntu -- bash tests/run_all_tests.sh` (**12 / 12 PASS**, UBSan clean).
+- RP2350 Release build: `cmake --build build --config Release` (`381 MHz`, `1.25 V`, Flash `÷5`, `pico2`).

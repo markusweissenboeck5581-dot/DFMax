@@ -1,0 +1,101 @@
+; SPDX-FileCopyrightText: 2026 Markus Weissenböck
+; SPDX-License-Identifier: LicenseRef-AllRightsReserved-NonCommercial
+
+; =============================================================================
+; DFMax - Standard Left-Justified / Single-Wire Right-Justified Output
+;
+; 0-BCK delay, MSB aligned (LJ) or LSB aligned in slot (RJ), WS=1 Left / WS=0 Right.
+; Exact 44.1 kHz coherent dividers at 381 MHz (1080 clk_sys / sample):
+;   - 32-BCK (16-bit slots):  64 PIO cyc/sample -> div 16.875 exact
+;   - 64-BCK (32-bit slots): 128 PIO cyc/sample -> div  8.4375 exact
+; =============================================================================
+
+.program dac_out_std_lj_se
+.side_set 2
+
+public entry_point:
+    mov x, y             side 0b01      ; Start-Sync: WS=0, BCK=1
+.wrap_target
+left_bits:
+    out pins, 1          side 0b10      ; WS=1 immediately from first L bit
+    jmp x-- left_bits    side 0b11
+    out pins, 1          side 0b10      ; L LSB (WS=1)
+    mov x, y             side 0b11
+right_bits:
+    out pins, 1          side 0b00      ; WS=0 immediately from first R bit
+    jmp x-- right_bits   side 0b01
+    out pins, 1          side 0b00      ; R LSB (WS=0)
+    mov x, y             side 0b01
+.wrap
+
+.program dac_out_std_lj_bal
+.side_set 2
+
+public entry_point:
+    mov x, y             side 0b01      ; Start-Sync
+.wrap_target
+pos_bits:
+    out pins, 2          side 0b10      ; WS=1: +L / +R
+    jmp x-- pos_bits     side 0b11
+    out pins, 2          side 0b10
+    mov x, y             side 0b11
+neg_bits:
+    out pins, 2          side 0b00      ; WS=0: !L / !R
+    jmp x-- neg_bits     side 0b01
+    out pins, 2          side 0b00
+    mov x, y             side 0b01
+.wrap
+
+% c-sdk {
+#include "hardware/pio.h"
+#include "hardware/clocks.h"
+
+static inline void dac_out_std_lj_se_program_init(PIO pio, uint sm, uint offset,
+                                                  uint data_pin, uint bcko_pin,
+                                                  uint8_t slot_bits, uint32_t osr_fs_hz) {
+    pio_sm_config c = dac_out_std_lj_se_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, data_pin, 1);
+    sm_config_set_sideset_pins(&c, bcko_pin);
+    sm_config_set_out_shift(&c, false, true, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+
+    pio_gpio_init(pio, data_pin);
+    pio_gpio_init(pio, bcko_pin);
+    pio_gpio_init(pio, bcko_pin + 1u);
+    pio_sm_set_consecutive_pindirs(pio, sm, data_pin, 1, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, bcko_pin, 2, true);
+
+    const uint32_t total_cycles = 4u * (uint32_t)slot_bits;
+    float div = (float)clock_get_hz(clk_sys) / ((float)total_cycles * (float)osr_fs_hz);
+    sm_config_set_clkdiv(&c, div);
+
+    pio_sm_init(pio, sm, offset + dac_out_std_lj_se_offset_entry_point, &c);
+    pio_sm_exec(pio, sm, pio_encode_set(pio_y, (uint)(slot_bits - 2u)));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_x, pio_y));
+}
+
+static inline void dac_out_std_lj_bal_program_init(PIO pio, uint sm, uint offset,
+                                                   uint dol_pin, uint bcko_pin,
+                                                   uint8_t slot_bits, uint32_t osr_fs_hz) {
+    pio_sm_config c = dac_out_std_lj_bal_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, dol_pin, 2);
+    sm_config_set_sideset_pins(&c, bcko_pin);
+    sm_config_set_out_shift(&c, false, true, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+
+    pio_gpio_init(pio, dol_pin);
+    pio_gpio_init(pio, dol_pin + 1u);
+    pio_gpio_init(pio, bcko_pin);
+    pio_gpio_init(pio, bcko_pin + 1u);
+    pio_sm_set_consecutive_pindirs(pio, sm, dol_pin, 2, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, bcko_pin, 2, true);
+
+    const uint32_t total_cycles = 4u * (uint32_t)slot_bits;
+    float div = (float)clock_get_hz(clk_sys) / ((float)total_cycles * (float)osr_fs_hz);
+    sm_config_set_clkdiv(&c, div);
+
+    pio_sm_init(pio, sm, offset + dac_out_std_lj_bal_offset_entry_point, &c);
+    pio_sm_exec(pio, sm, pio_encode_set(pio_y, (uint)(slot_bits - 2u)));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_x, pio_y));
+}
+%}

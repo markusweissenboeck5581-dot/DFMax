@@ -1,0 +1,51 @@
+; SPDX-FileCopyrightText: 2026 Markus Weissenböck
+; SPDX-License-Identifier: LicenseRef-AllRightsReserved-NonCommercial
+
+; =============================================================================
+; DFMax - Lock-Step Inverted Staggered 8Fs Output (!DATA_L, !DATA_R) for PIO1 SM1
+;
+; Exact 9-instruction cycle-matched companion to dac_out_tda1541_staggered.pio.
+; Drives !DATA_L (GPIO 26) and !DATA_R (GPIO 27) for Staggered Balanced 8Fs
+; (e.g. 4x TDA1541/A in quad differential overlap-staggered topology).
+; =============================================================================
+
+.program dac_out_tda1541_staggered_bal_n
+
+public entry_point:
+    set x, 14                           ; Start-Sync (matches SM0 entry)
+.wrap_target
+even_bits:
+    out pins, 2                         ; !L[2n] / !R[2n] Bit 15..1
+    jmp x-- even_bits
+    out pins, 2                         ; LSB
+    set x, 14
+odd_bits:
+    out pins, 2                         ; !L[2n+1] / !R[2n+1] Bit 15..1
+    jmp x-- odd_bits
+    out pins, 2                         ; LSB
+    set x, 14
+.wrap
+
+% c-sdk {
+#include "hardware/pio.h"
+#include "hardware/clocks.h"
+
+static inline void dac_out_tda1541_staggered_bal_n_program_init(PIO pio, uint sm, uint offset,
+                                                                uint dol_n_pin,
+                                                                uint32_t osr_fs_hz) {
+    pio_sm_config c = dac_out_tda1541_staggered_bal_n_program_get_default_config(offset);
+
+    sm_config_set_out_pins(&c, dol_n_pin, 2);         /* !DATA_L, !DATA_R */
+    sm_config_set_out_shift(&c, false, true, 32);     /* MSB first, Autopull */
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+
+    pio_gpio_init(pio, dol_n_pin);
+    pio_gpio_init(pio, dol_n_pin + 1u);
+    pio_sm_set_consecutive_pindirs(pio, sm, dol_n_pin, 2, true);
+
+    float div = (float)clock_get_hz(clk_sys) / (32.0f * (float)osr_fs_hz);
+    sm_config_set_clkdiv(&c, div);
+
+    pio_sm_init(pio, sm, offset + dac_out_tda1541_staggered_bal_n_offset_entry_point, &c);
+}
+%}
