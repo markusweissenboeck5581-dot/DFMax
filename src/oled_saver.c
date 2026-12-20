@@ -16,7 +16,8 @@ static const option_t options[OLED_OPTIONS] = {
     [OLED_WAVE_TIME]  = {"Wave after", "s", {0,60,120,300,600,1800}, 6},
     [OLED_WAVE_LEVEL] = {"Wave level", "%", {1,2,3,5,10}, 5},
     [OLED_SPEED]       = {"Sweep", "s", {3,5,8,10}, 4},
-    [OLED_SHIFT]       = {"Home shift", "", {0,1}, 2}
+    [OLED_SHIFT]       = {"Home shift", "", {0,1}, 2},
+    [OLED_VISUALIZER]  = {"Visualizer", "", {0,1}, 2}
 };
 
 bool oled_settings_valid(const oled_settings_t *s) {
@@ -37,7 +38,9 @@ void oled_cycle(oled_settings_t *s, unsigned i) {
 void oled_label(const oled_settings_t *s, unsigned i, char *buf, unsigned len) {
     if (i >= OLED_OPTIONS) return;
     unsigned v = value(s, i);
-    if (!v || i == OLED_SHIFT)
+    if (i == OLED_VISUALIZER)
+        snprintf(buf, len, " Visualizer: %s", v ? "FFT" : "Off");
+    else if (!v || i == OLED_SHIFT)
         snprintf(buf, len, " %s: %s", options[i].name, v ? "On" : "Off");
     else
         snprintf(buf, len, " %s: %u%s", options[i].name, v, options[i].unit);

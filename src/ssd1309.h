@@ -44,5 +44,6 @@ void ssd1309_draw_str(ssd1309_t *disp, uint8_t x, uint8_t y, const char *str, bo
 
 /* Uebertraegt den kompletten Framebuffer per I2C ans Display (mit Timeout-Schutz) */
 bool ssd1309_flush(ssd1309_t *disp);
+bool ssd1309_flush_page(ssd1309_t *disp, uint8_t page);
 
 #endif /* DSPMAX_SSD1309_H */

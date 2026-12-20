@@ -20,6 +20,30 @@ See [`docs/DFMAX_SPEC.md`](docs/DFMAX_SPEC.md) for the full architecture specifi
 - **All 7 Audiophile FIR Filters Active:** `Lin Sharp 255T`, `Lin Slow 63T`, `Apodizing 127T`, `MinPh Sharp 96T`, `MinPh Slow 48T`, `Low Disp 64T`, `Super Slow 8T`.
 - **Strict Spec Enforcement (`dac_enforce_spec()`):** Only datasheet-valid interfaces, topologies, word widths, OSRs, MCLK locks, and DEM options can be selected.
 
+## Output spectrum
+
+Select **System → Display → Visualizer → FFT** and return to the home screen.
+The first home page shows the spectrum, stereo RMS meters and volume. The
+other two pages remain available through **Next home page**. Choose **Off**
+to restore the original first page. **System → Save Config** saves the choice.
+Existing display settings migrate with the visualizer off.
+
+The analyzer copies both signed 24-bit PCM channels just before DAC packing,
+after interpolation, gain, dither and noise shaping. It measures the digital
+signal destined for the DAC. The display is independent of wire encoding,
+phase inversion, balanced outputs and the analog output stage.
+
+The foreground filters and downsamples the copy to 44.1 or 48 kHz, then
+uses a 2048-point Hann-windowed FFT. The 32 bars show peak-bin levels
+from −80 to 0 dBFS, combining stereo power so opposite phases remain visible.
+Bands follow a logarithmic scale with a one-bin minimum at low frequencies.
+Peak markers hold for 500 ms and levels fall at 20 dB/s. The display targets
+15 frames/s, sending one OLED page per foreground pass. The audio interrupt
+skips capture while a snapshot is owned by the analyzer.
+
+Opening a menu, changing pages or entering the sine-wave saver suspends
+capture and FFT processing. Playing audio does not reset the saver timer.
+
 ## OLED saver
 
 Open **System → Display** using the encoder or the UART menu. Press to cycle
@@ -49,5 +73,5 @@ Existing saved pot selections are retained. Send `vol pot off` and use
 **System ? Save Config** to persist encoder-only operation.
 
 ## Validation
-- Host UBSan tests: `wsl.exe -d Ubuntu -- bash tests/run_all_tests.sh` (**12 / 12 PASS**, UBSan clean).
+- Host UBSan tests: `wsl.exe -d Ubuntu -- bash tests/run_all_tests.sh` (**19 / 19 PASS**, UBSan clean).
 - RP2350 Release build: `cmake --build build --config Release` (`381 MHz`, `1.25 V`, Flash `÷5`, `pico2`).

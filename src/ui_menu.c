@@ -10,6 +10,7 @@
  * ============================================================================ */
 
 #include "ui_menu.h"
+#include "spectrum_view.h"
 #include "filter_profiles.h"
 #include "dac_targets.h"
 #include <stdio.h>
@@ -652,15 +653,38 @@ static bool oled_render_now(void) {
     return ssd1309_flush(g_oled);
 }
 
+/* Update at most one 128-byte page per foreground pass, leaving
+ * opportunities for encoder, UART and supervisor work between transfers. */
+static bool spectrum_display_poll(bool entering) {
+    static uint8_t page = SSD1309_PAGES;
+    if (entering) page = SSD1309_PAGES;
+    if (page == SSD1309_PAGES) {
+        const bool fresh = spectrum_poll(time_us_64());
+        if (!fresh && !entering && !g_oled_dirty) return true;
+        char volume[12];
+        format_vol_short(volume, sizeof(volume));
+        spectrum_draw(g_oled, spectrum_levels(), volume);
+        g_oled_dirty = false;
+        page = 0;
+    }
+    return ssd1309_flush_page(g_oled, page++);
+}
+
 static void display_poll(void) {
+    static bool showing_fft;
     if (!g_oled || !g_oled->present || !time_reached(g_next_saver_poll)) return;
-    g_next_saver_poll = make_timeout_time_ms(25);
     const bool home = g_state == MENU_STATE_IDLE;
     const oled_frame_t next = oled_frame(&g_display, (time_us_64() - g_activity_us) / 1000u, home);
+    const bool fft = home && g_home_page == 0u && g_display.choice[OLED_VISUALIZER] &&
+                     next.mode != OLED_WAVE;
+    g_next_saver_poll = make_timeout_time_ms(fft ? 1 : 25);
+    spectrum_enable(fft);
     bool ok = true;
     if (!g_frame_valid || next.contrast != g_shown.contrast || next.start_line != g_shown.start_line)
         ok = ssd1309_view(g_oled, next.contrast, next.start_line);
-    if (ok && next.mode == OLED_WAVE) {
+    if (ok && fft) {
+        ok = spectrum_display_poll(!showing_fft || !g_frame_valid);
+    } else if (ok && next.mode == OLED_WAVE) {
         if (!g_frame_valid || g_shown.mode != OLED_WAVE) {
             oled_draw_wave(&next, g_oled->fb);
             ok = ssd1309_flush(g_oled);
@@ -675,6 +699,8 @@ static void display_poll(void) {
         g_next_oled_refresh = make_timeout_time_ms(250);
         ok = oled_render_now();
     }
+    showing_fft = fft && ok;
+    if (!ok) spectrum_enable(false);
     g_frame_valid = ok;
     if (ok) g_shown = next;
     else g_next_saver_poll = make_timeout_time_ms(1000); /* Retry with a full frame. */
@@ -1056,6 +1082,7 @@ static void menu_activate_item(uint8_t idx, bool echo) {
 
         case MENU_STATE_DISPLAY:
             oled_cycle(&g_display, idx);
+            if (idx == OLED_VISUALIZER) g_home_page = 0u;
             g_oled_dirty = true;
             break;
 

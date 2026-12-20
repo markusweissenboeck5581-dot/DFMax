@@ -6,10 +6,10 @@
 #include <stdbool.h>
 
 enum { OLED_BRIGHT, OLED_DIM_TIME, OLED_DIM_LEVEL, OLED_WAVE_TIME,
-       OLED_WAVE_LEVEL, OLED_SPEED, OLED_SHIFT, OLED_OPTIONS };
+       OLED_WAVE_LEVEL, OLED_SPEED, OLED_SHIFT, OLED_VISUALIZER, OLED_OPTIONS };
 
 typedef struct { uint8_t choice[OLED_OPTIONS]; } oled_settings_t;
-#define OLED_DEFAULTS { .choice = { 4, 2, 2, 2, 1, 1, 1 } }
+#define OLED_DEFAULTS { .choice = { 4, 2, 2, 2, 1, 1, 1, 0 } }
 
 typedef enum { OLED_ACTIVE, OLED_DIM, OLED_WAVE } oled_mode_t;
 

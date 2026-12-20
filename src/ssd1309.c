@@ -297,29 +297,19 @@ void ssd1309_draw_str(ssd1309_t *disp, uint8_t x, uint8_t y, const char *str, bo
     }
 }
 
-bool ssd1309_flush(ssd1309_t *disp) {
-    if (!disp->present) {
-        return false;
-    }
-
+bool ssd1309_flush_page(ssd1309_t *disp, uint8_t page) {
+    if (!disp->present || page >= SSD1309_PAGES) return false;
+    const uint8_t cmds[] = {(uint8_t)(0xB0u | page), 0x00u, 0x10u};
+    if (!send_cmds(disp, cmds, sizeof(cmds))) return false;
     uint8_t tx[1u + SSD1309_WIDTH];
-    tx[0] = 0x40u; /* Co=0, D/C#=1 -> GDDRAM-Daten */
+    tx[0] = 0x40u;
+    memcpy(tx + 1, disp->fb + page * SSD1309_WIDTH, SSD1309_WIDTH);
+    return i2c_write_timeout_us(disp->i2c, disp->addr, tx, sizeof(tx), false,
+                                SSD1309_I2C_TIMEOUT_US) == (int)sizeof(tx);
+}
 
-    for (uint8_t page = 0u; page < SSD1309_PAGES; ++page) {
-        const uint8_t page_cmds[3] = {
-            (uint8_t)(0xB0u | page), /* Page Address */
-            0x00u,                   /* Lower Column Start = 0 */
-            0x10u                    /* Higher Column Start = 0 */
-        };
-        if (!send_cmds(disp, page_cmds, sizeof(page_cmds))) {
-            return false;
-        }
-        memcpy(&tx[1], &disp->fb[(uint32_t)page * SSD1309_WIDTH], SSD1309_WIDTH);
-        int rc = i2c_write_timeout_us(disp->i2c, disp->addr, tx, sizeof(tx),
-                                      false, SSD1309_I2C_TIMEOUT_US);
-        if (rc != (int)sizeof(tx)) {
-            return false;
-        }
-    }
+bool ssd1309_flush(ssd1309_t *disp) {
+    for (uint8_t page = 0; page < SSD1309_PAGES; ++page)
+        if (!ssd1309_flush_page(disp, page)) return false;
     return true;
 }

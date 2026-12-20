@@ -90,6 +90,7 @@ bool config_store_load(dspmax_runtime_config_t *cfg, volume_pot_cal_t *pot_cal) 
  * erased bytes here, so they automatically select the display defaults. */
 typedef struct {
     uint8_t version;
+    uint8_t reserved[3];
     oled_settings_t settings;
     uint32_t crc32;
 } display_record_t;
@@ -99,8 +100,19 @@ _Static_assert(sizeof(config_blob_t) + sizeof(display_record_t) <= FLASH_PAGE_SI
 oled_settings_t config_store_display(void) {
     display_record_t r;
     memcpy(&r, (const void *)(XIP_BASE + CONFIG_FLASH_OFFSET + sizeof(config_blob_t)), sizeof(r));
-    if (r.version == 1u && r.crc32 == calc_crc32(&r, offsetof(display_record_t, crc32)) &&
+    if (r.version == 2u && r.crc32 == calc_crc32(&r, offsetof(display_record_t, crc32)) &&
         oled_settings_valid(&r.settings)) return r.settings;
+    if (r.version == 1u) {
+        /* Version 1 stored seven choices immediately after the version. */
+        const uint8_t *bytes = (const uint8_t *)&r;
+        uint32_t crc;
+        memcpy(&crc, bytes + 8, sizeof(crc));
+        if (crc == calc_crc32(bytes, 8)) {
+            oled_settings_t migrated = OLED_DEFAULTS;
+            memcpy(migrated.choice, bytes + 1, 7);
+            if (oled_settings_valid(&migrated)) return migrated;
+        }
+    }
     return (oled_settings_t)OLED_DEFAULTS;
 }
 
@@ -123,7 +135,7 @@ bool config_store_save(const dspmax_runtime_config_t *cfg, const volume_pot_cal_
     blob.crc32     = calc_crc32(&blob, sizeof(config_blob_t) - sizeof(uint32_t));
     memcpy(page, &blob, sizeof(blob));
 
-    display_record_t r = {.version = 1u, .settings = *display};
+    display_record_t r = {.version = 2u, .settings = *display};
     r.crc32 = calc_crc32(&r, offsetof(display_record_t, crc32));
     memcpy(page + sizeof(blob), &r, sizeof(r));
     flash_write_sector(page);

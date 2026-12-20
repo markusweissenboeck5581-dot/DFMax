@@ -30,6 +30,7 @@
 
 #include "audio_dma.h"
 #include "dac_pack.h"
+#include "spectrum.h"
 #include "dac_targets.h"
 #include "rt02.h"
 #include "soft_vcxo.h"
@@ -315,6 +316,11 @@ static inline uint32_t __not_in_flash_func(block_now_us)(void) {
     return timer_hw->timerawl;
 }
 
+static inline void __not_in_flash_func(fill_silent_output)(uint32_t *block, uint32_t words, uint32_t frames) {
+    spectrum_capture(NULL, NULL, frames);
+    dac_copy_silence(block, g_silence, words);
+}
+
 static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint32_t block_words, uint32_t start_us) {
     const dspmax_runtime_config_t block_cfg = g_cfg;
     const uint32_t osr    = (uint32_t)block_cfg.osr_factor;
@@ -326,7 +332,7 @@ static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint
     if (!use_siggen) {
         /* An inactive generator or reserved input must never leak I2S data. */
         if (block_cfg.input_source != DSPMAX_INPUT_I2S_SLAVE) {
-            dac_copy_silence(block, g_silence, block_words);
+            fill_silent_output(block, block_words, osr_n);
             return;
         }
         const uint32_t level = audio_dma_rx_level_frames(&g_audio_dma);
@@ -344,7 +350,7 @@ static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint
                 g_vcxo_frame_acc = 0u;
                 soft_vcxo_reset(&g_vcxo);
             }
-            dac_copy_silence(block, g_silence, block_words);
+            fill_silent_output(block, block_words, osr_n);
             return;
         }
     }
@@ -352,7 +358,7 @@ static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint
     /* A late worker still owns input, output, job and right FIR state.
      * Discard its result. Do not advance either channel until it releases. */
     if (rt02_pending(&g_right_job)) {
-        dac_copy_silence(block, g_silence, block_words);
+        fill_silent_output(block, block_words, osr_n);
         return;
     }
     if (g_reset_right) {
@@ -413,7 +419,7 @@ static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint
 #endif
         if (!rt02_wait(&g_right_job, start_us, g_wait_budget_us, block_now_us)) {
             ++g_core1_timeouts;
-            dac_copy_silence(block, g_silence, block_words);
+            fill_silent_output(block, block_words, osr_n);
             return;
         }
 #if DSPMAX_ENABLE_PERF_DIAG
@@ -447,6 +453,9 @@ static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint
                             perf_diag_delta_cycles(g_perf_diag.timer_src[0], t_c0_0, t_c0_1));
 #endif
     }
+
+    /* Both completed DAC channels, before wire formatting. */
+    spectrum_capture(g_out_left_blk, g_out_right_blk, osr_n);
 
     /* 5. OSR-Samples passend fuer das aktive DAC-Format in `block` packen */
 #if DSPMAX_ENABLE_PERF_DIAG
@@ -653,6 +662,7 @@ static void load_and_init_dac_pio(const dspmax_runtime_config_t *cfg) {
     g_wire_bits = bits;
     const uint32_t osr_fs_hz = fs_hz * (uint32_t)osr_factor;
     const dac_tx_transport_t tr = dac_resolve_transport(cfg);
+    spectrum_configure(osr_fs_hz);
     g_active_transport       = tr;
 
     g_block_input_frames     = input_frames_for_osr(osr_factor);
@@ -826,6 +836,7 @@ static void enable_all_pios_in_sync(void) {
         g_cfg.target_bus_fmt, g_cfg.target_topology, g_cfg.target_flags,
         g_cfg.output_bits, g_cfg.sample_rate_hz, g_cfg.osr_factor);
     if (g_rate_blocked) {
+        spectrum_configure(0);
         audio_dma_stop_tx(&g_audio_dma);
         relay_drop();
         return;
