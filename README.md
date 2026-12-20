@@ -27,18 +27,26 @@ each value. Use **System → Save Config** to retain changes across restarts.
 Existing saves keep their audio settings and start with the display defaults.
 
 The display starts at 50% contrast, dims to 20% after 30 seconds, then shows
-one moving pixel at 2% after 120 seconds. It stays on throughout playback.
-The pixel moves every 250 ms and visits all 8,192 locations before repeating.
-The indicator shows that the UI is running, even without an audio lock.
+a sine trace at 2% after 120 seconds. Its head crosses the screen left to
+right every five seconds by default, with an 80-column trail wrapping at the
+edges. The trace spans 58 of 64 rows. It moves vertically by one row per pass
+and reverses at the top and bottom. Sweep options are 3, 5, 8 and 10 seconds.
 
 Both timers count from the last interaction. Set either timer to Off to skip
-that stage. Pixel mode takes priority. The two lower contrast levels are capped
+that stage. Wave mode takes priority. The two lower contrast levels are capped
 at the preceding brightness. Home shift moves the home screen vertically by
 one row each minute. Menu pages stay fixed.
 
-The first encoder action in pixel mode restores the current screen without
-changing a setting. Volume pot changes take effect immediately. Audio activity
+Turn the encoder on the home screen to wake and adjust volume immediately.
+Press to open the menu or hold to toggle mute. During the saver, the first
+press only wakes the screen. In a menu the first turn also only wakes it.
+Use **Next home page** in the main menu to cycle status pages. Audio playback
 and UART status polling leave the saver running.
+
+Encoder-only is the factory default. Select **DSP & Audio ? Volume ? Src**
+or send `vol pot on` to enable the analog pot alongside the encoder.
+Existing saved pot selections are retained. Send `vol pot off` and use
+**System ? Save Config** to persist encoder-only operation.
 
 ## Validation
 - Host UBSan tests: `wsl.exe -d Ubuntu -- bash tests/run_all_tests.sh` (**12 / 12 PASS**, UBSan clean).

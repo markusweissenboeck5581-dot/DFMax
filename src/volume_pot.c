@@ -69,7 +69,7 @@ void volume_pot_init(volume_pot_t *pot, uint gpio_pin, uint adc_channel) {
     pot->cal_min_raw = VOL_POT_DEFAULT_MIN_RAW;
     pot->cal_max_raw = VOL_POT_DEFAULT_MAX_RAW;
     pot->curve_gamma = 1.0f;
-    pot->enabled     = true;
+    pot->enabled     = false;
     pot->filter_mode = (uint8_t)DSPMAX_POT_FLT_STEEP;
 
     adc_init();

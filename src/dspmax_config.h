@@ -352,7 +352,7 @@ typedef struct {
     .volume_step        = DSPMAX_VOL_DEFAULT_STEP,       \
     .vol_curve          = DSPMAX_VOL_CURVE_PERC,         \
     .vol_pot_filter     = DSPMAX_POT_FLT_STEEP,          \
-    .vol_pot_enabled    = true,                          \
+    .vol_pot_enabled    = false,                         \
     .vol_ramp_ms        = DSPMAX_VOL_RAMP_DEFAULT_MS,    \
     .sample_rate_hz     = DSPMAX_DEFAULT_FS_HZ           \
 }

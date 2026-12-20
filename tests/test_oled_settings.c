@@ -17,9 +17,11 @@ void flash_range_program(uint32_t offset, const uint8_t *data, size_t count) {
 
 int main(void) {
     dspmax_runtime_config_t cfg = DSPMAX_RUNTIME_CONFIG_DEFAULT;
+    assert(!cfg.vol_pot_enabled);
+    cfg.vol_pot_enabled = true;
     volume_pot_cal_t cal = {.min_raw = 40, .max_raw = 4000, .gamma = 1};
     oled_settings_t defaults = OLED_DEFAULTS, custom = defaults;
-    oled_cycle(&custom, OLED_PIXEL_TIME);
+    oled_cycle(&custom, OLED_WAVE_TIME);
     cfg.sample_rate_hz = 96000;
     assert(config_store_save(&cfg, &cal, &custom));
     oled_settings_t read = config_store_display();
@@ -35,7 +37,8 @@ int main(void) {
     memset(test_flash + sizeof(config_blob_t), 0xff, FLASH_PAGE_SIZE - sizeof(config_blob_t));
     read = config_store_display();
     assert(!memcmp(&read, &defaults, sizeof(read)));
-    assert(config_store_load(&cfg, &cal) && cal.min_raw == 40);
+    cfg.vol_pot_enabled = false;
+    assert(config_store_load(&cfg, &cal) && cal.min_raw == 40 && cfg.vol_pot_enabled);
     assert(config_store_factory_reset());
     assert(!config_store_load(&cfg, &cal));
 }

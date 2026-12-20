@@ -281,7 +281,7 @@ static const char *menu_title(menu_state_t s) {
 static uint8_t menu_item_count(menu_state_t s) {
     dspmax_runtime_config_t cfg;
     switch (s) {
-        case MENU_STATE_MAIN:          return 5u;  /* Source, Target, DSP, System, Close */
+        case MENU_STATE_MAIN:          return 6u;  /* Source, Target, DSP, System, Home page, Close */
         case MENU_STATE_SOURCE:        return 4u;  /* I2S, S/PDIF, SigGen, Back */
         case MENU_STATE_SRC_I2S:       return 6u;  /* Activate, Auto-Fs, Fs, FIFO, Lock info, Back */
         case MENU_STATE_SAMPLERATE:    return 8u;  /* 6 rates + Auto-Fs + Back */
@@ -330,8 +330,8 @@ static void format_item_label(menu_state_t s, uint8_t idx, char *buf, size_t len
 
     switch (s) {
         case MENU_STATE_MAIN: {
-            static const char *const k_main[4] = {
-                " Source", " Target (DAC)", " DSP & Audio", " System"
+            static const char *const k_main[5] = {
+                " Source", " Target (DAC)", " DSP & Audio", " System", " Next home page"
             };
             snprintf(buf, len, "%s", k_main[idx]);
             break;
@@ -660,15 +660,17 @@ static void display_poll(void) {
     bool ok = true;
     if (!g_frame_valid || next.contrast != g_shown.contrast || next.start_line != g_shown.start_line)
         ok = ssd1309_view(g_oled, next.contrast, next.start_line);
-    if (ok && next.mode == OLED_PIXEL) {
-        if (!g_frame_valid || g_shown.mode != OLED_PIXEL) {
-            ssd1309_clear(g_oled);
-            ssd1309_set_pixel(g_oled, next.pixel % SSD1309_WIDTH, next.pixel / SSD1309_WIDTH, true);
+    if (ok && next.mode == OLED_WAVE) {
+        if (!g_frame_valid || g_shown.mode != OLED_WAVE) {
+            oled_draw_wave(&next, g_oled->fb);
             ok = ssd1309_flush(g_oled);
-        } else if (g_shown.pixel != next.pixel) {
-            ok = ssd1309_move_pixel(g_oled, g_shown.pixel, next.pixel);
+        } else if (next.head != g_shown.head || next.phase != g_shown.phase ||
+                   next.offset != g_shown.offset) {
+            static uint8_t wave_fb[SSD1309_WIDTH * SSD1309_PAGES];
+            oled_draw_wave(&next, wave_fb);
+            ok = ssd1309_update_frame(g_oled, wave_fb);
         }
-    } else if (ok && (!g_frame_valid || g_shown.mode == OLED_PIXEL || g_oled_dirty ||
+    } else if (ok && (!g_frame_valid || g_shown.mode == OLED_WAVE || g_oled_dirty ||
                       (home && time_reached(g_next_oled_refresh)))) {
         g_next_oled_refresh = make_timeout_time_ms(250);
         ok = oled_render_now();
@@ -882,7 +884,11 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             if (idx == 0u)      menu_transition(MENU_STATE_SOURCE, echo);
             else if (idx == 1u) menu_transition(MENU_STATE_TARGET, echo);
             else if (idx == 2u) menu_transition(MENU_STATE_DSP, echo);
-            else                menu_transition(MENU_STATE_SYSTEM, echo);
+            else if (idx == 3u) menu_transition(MENU_STATE_SYSTEM, echo);
+            else {
+                g_home_page = (g_home_page + 1u) % 3u;
+                menu_transition(MENU_STATE_IDLE, echo);
+            }
             break;
 
         case MENU_STATE_SOURCE:
@@ -1094,9 +1100,11 @@ static void menu_activate_item(uint8_t idx, bool echo) {
  * ============================================================================ */
 static void handle_encoder_event(rotary_event_t ev) {
     if (g_state == MENU_STATE_IDLE) {
-        if (ev == ENC_EVENT_CW)        { g_home_page = (uint8_t)((g_home_page + 1u) % 3u); g_oled_dirty = true; }
-        else if (ev == ENC_EVENT_CCW)  { g_home_page = (g_home_page == 0u) ? 2u : (uint8_t)(g_home_page - 1u); g_oled_dirty = true; }
-        else if (ev == ENC_EVENT_PRESS_SHORT) menu_transition(MENU_STATE_MAIN, false);
+        if (ev == ENC_EVENT_CW || ev == ENC_EVENT_CCW) {
+            g_vol_dim_active = false;
+            audio_engine_adjust_volume(ev == ENC_EVENT_CW ? 1 : -1);
+            g_oled_dirty = true;
+        } else if (ev == ENC_EVENT_PRESS_SHORT) menu_transition(MENU_STATE_MAIN, false);
         else if (ev == ENC_EVENT_PRESS_LONG) {
             audio_engine_status_t st;
             audio_engine_get_status(&st);
@@ -1364,7 +1372,9 @@ void ui_menu_poll(void) {
     if (g_enc) {
         const rotary_event_t ev = rotary_encoder_poll(g_enc);
         if (ev != ENC_EVENT_NONE) {
-            const bool wake_only = g_frame_valid && g_shown.mode == OLED_PIXEL;
+            const bool home_turn = g_state == MENU_STATE_IDLE &&
+                                   (ev == ENC_EVENT_CW || ev == ENC_EVENT_CCW);
+            const bool wake_only = g_frame_valid && g_shown.mode == OLED_WAVE && !home_turn;
             display_activity();
             if (!wake_only) handle_encoder_event(ev);
         }

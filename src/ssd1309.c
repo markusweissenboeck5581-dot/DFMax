@@ -172,6 +172,33 @@ static bool write_pixel_byte(ssd1309_t *disp, uint16_t pos, uint8_t data) {
     return true;
 }
 
+/* Update contiguous changed bytes only. Most steps change just the
+ * leading and trailing columns. On error the caller retries a full frame. */
+bool ssd1309_update_frame(ssd1309_t *disp, const uint8_t *next) {
+    if (!disp->present) return false;
+    uint8_t tx[1u + SSD1309_WIDTH] = {0x40u};
+    for (unsigned page = 0; page < SSD1309_PAGES; ++page) {
+        unsigned base = page * SSD1309_WIDTH;
+        unsigned x = 0;
+        while (x < SSD1309_WIDTH) {
+            if (next[base+x] == disp->fb[base+x]) {
+                ++x;
+                continue;
+            }
+            unsigned start = x++;
+            while (x < SSD1309_WIDTH && next[base+x] != disp->fb[base+x]) ++x;
+            const uint8_t cmds[] = {0xB0u | page, start & 15u, 0x10u | (start >> 4)};
+            unsigned n = x - start;
+            memcpy(tx + 1, next + base + start, n);
+            if (!send_cmds(disp, cmds, sizeof(cmds)) ||
+                i2c_write_timeout_us(disp->i2c, disp->addr, tx, n + 1u, false,
+                                     SSD1309_I2C_TIMEOUT_US) != (int)(n + 1u)) return false;
+            memcpy(disp->fb + base + start, next + base + start, n);
+        }
+    }
+    return true;
+}
+
 /* Only used on a black framebuffer containing one pixel. */
 bool ssd1309_move_pixel(ssd1309_t *disp, uint16_t old_pos, uint16_t new_pos) {
     if (!disp->present || old_pos >= SSD1309_WIDTH * SSD1309_HEIGHT ||
