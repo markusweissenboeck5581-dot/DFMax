@@ -15,8 +15,8 @@
  * ============================================================================ */
 
 typedef enum {
-    MENU_STATE_IDLE = 0,        /* Home/Status (3 pages via encoder) */
-    MENU_STATE_MAIN,            /* Source, Target (DAC), DSP & Audio, System */
+    MENU_STATE_IDLE = 0,        /* Audio summary or spectrum */
+    MENU_STATE_MAIN,            /* Source, Target (DAC), DSP & Audio, System, Visualizer */
     MENU_STATE_SOURCE,          /* I2S Slave / S/PDIF / Signal Generator */
     MENU_STATE_SRC_I2S,         /* I2S settings: Activate, Auto-Fs, Fs, FIFO */
     MENU_STATE_SAMPLERATE,      /* 44.1 .. 192 kHz + Auto-Fs */
@@ -35,6 +35,7 @@ typedef enum {
     MENU_STATE_QUANT,           /* Word Width (legal only), Dither, Shaper, Mute */
     MENU_STATE_SYSTEM,          /* Clocking, Full Pinout, Events, Save, Factory, Perf */
     MENU_STATE_DISPLAY,
+    MENU_STATE_STATUS,          /* Performance and clock diagnostics */
     MENU_STATE_CLOCKING,        /* Clock source, mode, VCXO BW, FIFO, MCLK, Rescan */
     MENU_STATE_DEM,             /* Dual DEM clock (TDA1540 / TDA1541 / TDA1541A only) */
     MENU_STATE_PINOUT,          /* Full 5-page Pico 2 header reference */

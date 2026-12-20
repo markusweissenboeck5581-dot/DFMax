@@ -22,10 +22,9 @@ See [`docs/DFMAX_SPEC.md`](docs/DFMAX_SPEC.md) for the full architecture specifi
 
 ## Output spectrum
 
-Select **System → Display → Visualizer → FFT** and return to the home screen.
-The first home page shows the spectrum, stereo RMS meters and volume. The
-other two pages remain available through **Next home page**. Choose **Off**
-to restore the original first page. **System → Save Config** saves the choice.
+Select **Visualizer** in the main menu to toggle between **FFT** and **Off**.
+The menu closes immediately to show the spectrum or the audio summary.
+**System → Save Config** saves the choice.
 Existing display settings migrate with the visualizer off.
 
 The analyzer copies both signed 24-bit PCM channels just before DAC packing,
@@ -41,7 +40,7 @@ Peak markers hold for 500 ms and levels fall at 20 dB/s. The display targets
 15 frames/s, sending one OLED page per foreground pass. The audio interrupt
 skips capture while a snapshot is owned by the analyzer.
 
-Opening a menu, changing pages or entering the sine-wave saver suspends
+Opening a menu or entering the sine-wave saver suspends
 capture and FFT processing. Playing audio does not reset the saver timer.
 
 ## OLED saver
@@ -64,7 +63,8 @@ one row each minute. Menu pages stay fixed.
 Turn the encoder on the home screen to wake and adjust volume immediately.
 Press to open the menu or hold to toggle mute. During the saver, the first
 press only wakes the screen. In a menu the first turn also only wakes it.
-Use **Next home page** in the main menu to cycle status pages. Audio playback
+Under **System → Status / Perf**, turn the encoder to switch between performance
+and clock details. Press to return to System. Audio playback
 and UART status polling leave the saver running.
 
 Encoder-only is the factory default. Select **DSP & Audio ? Volume ? Src**

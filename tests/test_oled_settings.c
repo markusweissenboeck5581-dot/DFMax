@@ -23,12 +23,19 @@ int main(void) {
     oled_settings_t defaults = OLED_DEFAULTS, custom = defaults;
     oled_cycle(&custom, OLED_WAVE_TIME);
     assert(!custom.choice[OLED_VISUALIZER]);
+    char label[22];
+    oled_label(&custom, OLED_VISUALIZER, label, sizeof(label));
+    assert(strcmp(label, " Visualizer: Off") == 0);
     oled_cycle(&custom, OLED_VISUALIZER);
     assert(custom.choice[OLED_VISUALIZER] == 1);
+    oled_label(&custom, OLED_VISUALIZER, label, sizeof(label));
+    assert(strcmp(label, " Visualizer: FFT") == 0);
     cfg.sample_rate_hz = 96000;
     assert(config_store_save(&cfg, &cal, &custom));
     oled_settings_t read = config_store_display();
     assert(!memcmp(&read, &custom, sizeof(read)));
+    oled_cycle(&read, OLED_VISUALIZER);
+    assert(!read.choice[OLED_VISUALIZER]);
 
     test_flash[sizeof(config_blob_t)+1] ^= 1;
     read = config_store_display();

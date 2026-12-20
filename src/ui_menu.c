@@ -41,7 +41,6 @@ static menu_state_t      g_state             = MENU_STATE_IDLE;
 static menu_state_t      g_fs_return_state   = MENU_STATE_SRC_I2S;
 static uint8_t           g_cursor            = 0u;
 static uint8_t           g_scroll            = 0u;
-static uint8_t           g_home_page         = 0u;
 static uint8_t           g_pinout_page       = 0u;
 static uint8_t           g_selected_vendor   = 0u;
 static bool              g_vol_edit_mode     = false;
@@ -270,6 +269,7 @@ static const char *menu_title(menu_state_t s) {
         case MENU_STATE_OSR:           return "Oversampling";
         case MENU_STATE_QUANT:         return "Quantizer";
         case MENU_STATE_DISPLAY:       return "Display";
+        case MENU_STATE_STATUS:        return "Status / Perf";
         case MENU_STATE_SYSTEM:        return "System";
         case MENU_STATE_CLOCKING:      return "Clocking";
         case MENU_STATE_DEM:           return "DEM Clock";
@@ -282,7 +282,7 @@ static const char *menu_title(menu_state_t s) {
 static uint8_t menu_item_count(menu_state_t s) {
     dspmax_runtime_config_t cfg;
     switch (s) {
-        case MENU_STATE_MAIN:          return 6u;  /* Source, Target, DSP, System, Home page, Close */
+        case MENU_STATE_MAIN:          return 6u;  /* Source, Target, DSP, System, Visualizer, Close */
         case MENU_STATE_SOURCE:        return 4u;  /* I2S, S/PDIF, SigGen, Back */
         case MENU_STATE_SRC_I2S:       return 6u;  /* Activate, Auto-Fs, Fs, FIFO, Lock info, Back */
         case MENU_STATE_SAMPLERATE:    return 8u;  /* 6 rates + Auto-Fs + Back */
@@ -306,7 +306,7 @@ static uint8_t menu_item_count(menu_state_t s) {
             return (uint8_t)(build_valid_osrs(&cfg, osrs) + 1u);
         }
         case MENU_STATE_QUANT:         return 5u;  /* Bits, Dither, Shaper, Mute, Back */
-        case MENU_STATE_DISPLAY:       return OLED_OPTIONS + 1u;
+        case MENU_STATE_DISPLAY:       return OLED_VISUALIZER + 1u; /* Saver settings and Back */
         case MENU_STATE_SYSTEM:        return 8u;
         case MENU_STATE_CLOCKING:      return 8u;  /* Src, Mode, BW, FIFO, MCLK, Auto-Fs, Rescan, Back */
         case MENU_STATE_DEM:           return 9u;  /* OFF, 1/8..3x, Spread, Back */
@@ -331,10 +331,11 @@ static void format_item_label(menu_state_t s, uint8_t idx, char *buf, size_t len
 
     switch (s) {
         case MENU_STATE_MAIN: {
-            static const char *const k_main[5] = {
-                " Source", " Target (DAC)", " DSP & Audio", " System", " Next home page"
+            static const char *const k_main[] = {
+                " Source", " Target (DAC)", " DSP & Audio", " System"
             };
-            snprintf(buf, len, "%s", k_main[idx]);
+            if (idx == 4u) oled_label(&g_display, OLED_VISUALIZER, buf, len);
+            else snprintf(buf, len, "%s", k_main[idx]);
             break;
         }
         case MENU_STATE_SOURCE: {
@@ -515,8 +516,8 @@ static void render_home(void) {
     const dac_target_desc_t *td = dac_target_find(cfg.target_dac_id);
     char line[32];
 
-    if (g_home_page == 0u) {
-        draw_header(event_log_has_alert() ? "DFMax 1/3 !" : "DFMax 1/3");
+    if (g_state == MENU_STATE_IDLE) {
+        draw_header(event_log_has_alert() ? "DFMax !" : "DFMax");
         snprintf(line, sizeof(line), "In: %s %.1fk", source_name(cfg.input_source),
                  (double)cfg.sample_rate_hz / 1000.0);
         ssd1309_draw_str(g_oled, 0, 14, line, false);
@@ -529,8 +530,8 @@ static void render_home(void) {
                  dac_top_short(cfg.target_topology),
                  (unsigned)cfg.output_bits);
         ssd1309_draw_str(g_oled, 0, 50, line, false);
-    } else if (g_home_page == 1u) {
-        draw_header("DFMax 2/3");
+    } else if (g_cursor == 1u) {
+        draw_header("Clock 2/2");
         snprintf(line, sizeof(line), "Clk:%s %s", clk_src_short(cfg.clk_source),
                  st.ext_tcxo_detected ? "TCXO" : "PLL");
         ssd1309_draw_str(g_oled, 0, 14, line, false);
@@ -547,7 +548,7 @@ static void render_home(void) {
                  st.relay_on ? "ON" : "MU");
         ssd1309_draw_str(g_oled, 0, 50, line, false);
     } else {
-        draw_header("DFMax 3/3 SYS");
+        draw_header("Perf 1/2");
         const uint32_t clk_mhz = clock_get_hz(clk_sys) / 1000000u;
         const uint32_t qmi_div = (qmi_hw->m[0].timing & QMI_M0_TIMING_CLKDIV_BITS) >> QMI_M0_TIMING_CLKDIV_LSB;
         const uint32_t sram_kb = ((uintptr_t)__bss_end__ - (uintptr_t)SRAM_BASE) / 1024u;
@@ -627,7 +628,7 @@ static bool oled_render_now(void) {
     g_oled_dirty = false;
     ssd1309_clear(g_oled);
 
-    if (g_state == MENU_STATE_IDLE)          render_home();
+    if (g_state == MENU_STATE_IDLE || g_state == MENU_STATE_STATUS) render_home();
     else if (g_state == MENU_STATE_TARGET_PINOUT) render_target_pinout();
     else if (g_state == MENU_STATE_PINOUT)   render_full_pinout();
     else if (g_state == MENU_STATE_EVENTS)   render_events();
@@ -675,7 +676,7 @@ static void display_poll(void) {
     if (!g_oled || !g_oled->present || !time_reached(g_next_saver_poll)) return;
     const bool home = g_state == MENU_STATE_IDLE;
     const oled_frame_t next = oled_frame(&g_display, (time_us_64() - g_activity_us) / 1000u, home);
-    const bool fft = home && g_home_page == 0u && g_display.choice[OLED_VISUALIZER] &&
+    const bool fft = home && g_display.choice[OLED_VISUALIZER] &&
                      next.mode != OLED_WAVE;
     g_next_saver_poll = make_timeout_time_ms(fft ? 1 : 25);
     spectrum_enable(fft);
@@ -695,7 +696,7 @@ static void display_poll(void) {
             ok = ssd1309_update_frame(g_oled, wave_fb);
         }
     } else if (ok && (!g_frame_valid || g_shown.mode == OLED_WAVE || g_oled_dirty ||
-                      (home && time_reached(g_next_oled_refresh)))) {
+                      ((home || g_state == MENU_STATE_STATUS) && time_reached(g_next_oled_refresh)))) {
         g_next_oled_refresh = make_timeout_time_ms(250);
         ok = oled_render_now();
     }
@@ -861,6 +862,7 @@ static void menu_go_back(bool echo) {
         case MENU_STATE_OSR:
         case MENU_STATE_QUANT:         menu_transition(MENU_STATE_DSP, echo); break;
         case MENU_STATE_DISPLAY:
+        case MENU_STATE_STATUS:
         case MENU_STATE_CLOCKING:
         case MENU_STATE_PINOUT:
         case MENU_STATE_EVENTS:        menu_transition(MENU_STATE_SYSTEM, echo); break;
@@ -912,7 +914,8 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             else if (idx == 2u) menu_transition(MENU_STATE_DSP, echo);
             else if (idx == 3u) menu_transition(MENU_STATE_SYSTEM, echo);
             else {
-                g_home_page = (g_home_page + 1u) % 3u;
+                oled_cycle(&g_display, OLED_VISUALIZER);
+                if (echo) printf("Visualizer: %s\n", g_display.choice[OLED_VISUALIZER] ? "FFT" : "Off");
                 menu_transition(MENU_STATE_IDLE, echo);
             }
             break;
@@ -1082,7 +1085,6 @@ static void menu_activate_item(uint8_t idx, bool echo) {
 
         case MENU_STATE_DISPLAY:
             oled_cycle(&g_display, idx);
-            if (idx == OLED_VISUALIZER) g_home_page = 0u;
             g_oled_dirty = true;
             break;
 
@@ -1093,7 +1095,7 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             else if (idx == 3u) do_save_config();
             else if (idx == 4u) do_factory_reset();
             else if (idx == 6u) menu_transition(MENU_STATE_DISPLAY, echo);
-            else { print_uart_status(); perf_diag_print_uart(); g_home_page = 2u; menu_transition(MENU_STATE_IDLE, false); }
+            else { print_uart_status(); perf_diag_print_uart(); menu_transition(MENU_STATE_STATUS, false); }
             break;
 
         case MENU_STATE_CLOCKING:
@@ -1138,6 +1140,13 @@ static void handle_encoder_event(rotary_event_t ev) {
             audio_engine_set_mute(!st.muted);
             g_oled_dirty = true;
         }
+        return;
+    }
+    if (g_state == MENU_STATE_STATUS) {
+        if (ev == ENC_EVENT_CW || ev == ENC_EVENT_CCW) {
+            g_cursor ^= 1u;
+            g_oled_dirty = true;
+        } else if (ev == ENC_EVENT_PRESS_SHORT || ev == ENC_EVENT_PRESS_LONG) menu_go_back(false);
         return;
     }
     if (g_state == MENU_STATE_TARGET_PINOUT) {
@@ -1213,6 +1222,7 @@ static void handle_uart_cmd(const uart_cmd_t *cmd) {
         case UART_CMD_FACTORY_RESET: do_factory_reset(); break;
         case UART_CMD_MENU_DIGIT:
             if (g_state == MENU_STATE_IDLE) break;
+            if (g_state == MENU_STATE_STATUS && cmd->arg.digit != 0u) break;
             if (cmd->arg.digit == 0u) menu_go_back(true);
             else if ((uint8_t)(cmd->arg.digit - 1u) < (uint8_t)(menu_item_count(g_state) - 1u))
                 menu_activate_item((uint8_t)(cmd->arg.digit - 1u), true);
@@ -1382,7 +1392,6 @@ void ui_menu_init(ssd1309_t *oled, rotary_encoder_t *enc,
     g_state             = MENU_STATE_IDLE;
     g_cursor            = 0u;
     g_scroll            = 0u;
-    g_home_page         = 0u;
     g_oled_dirty        = true;
     g_next_oled_refresh = make_timeout_time_ms(250);
     g_next_uart_diag    = make_timeout_time_ms(2000);
