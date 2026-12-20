@@ -139,7 +139,7 @@ bool ssd1309_init(ssd1309_t *disp, i2c_inst_t *i2c, uint8_t i2c_addr) {
         0xA1u,        /* Segment Re-map (Col 127 -> SEG0) */
         0xC8u,        /* COM Output Scan Direction (remapped) */
         0xDAu, 0x12u, /* COM Pins Hardware Config (Alternative) */
-        0x81u, 0xCFu, /* Kontrast */
+        0x81u, 0x80u, /* Kontrast */
         0xD9u, 0x25u, /* Pre-charge Period */
         0xDBu, 0x34u, /* VCOMH Deselect Level */
         0xA4u,        /* Entire Display ON folgt RAM */
@@ -154,6 +154,31 @@ bool ssd1309_init(ssd1309_t *disp, i2c_inst_t *i2c, uint8_t i2c_addr) {
         (void)send_cmds(disp, k_disp_on, sizeof(k_disp_on));
     }
     return disp->present;
+}
+
+bool ssd1309_view(ssd1309_t *disp, uint8_t contrast, uint8_t start_line) {
+    const uint8_t cmds[] = {0x81u, contrast, (uint8_t)(0x40u | (start_line & 63u))};
+    return disp->present && send_cmds(disp, cmds, sizeof(cmds));
+}
+
+static bool write_pixel_byte(ssd1309_t *disp, uint16_t pos, uint8_t data) {
+    const unsigned x = pos % SSD1309_WIDTH, y = pos / SSD1309_WIDTH;
+    const uint8_t cmds[] = {0xB0u | (y >> 3), x & 15u, 0x10u | (x >> 4)};
+    const uint8_t tx[] = {0x40u, data};
+    if (!send_cmds(disp, cmds, sizeof(cmds)) ||
+        i2c_write_timeout_us(disp->i2c, disp->addr, tx, sizeof(tx), false,
+                             SSD1309_I2C_TIMEOUT_US) != (int)sizeof(tx)) return false;
+    disp->fb[(y >> 3) * SSD1309_WIDTH + x] = data;
+    return true;
+}
+
+/* Only used on a black framebuffer containing one pixel. */
+bool ssd1309_move_pixel(ssd1309_t *disp, uint16_t old_pos, uint16_t new_pos) {
+    if (!disp->present || old_pos >= SSD1309_WIDTH * SSD1309_HEIGHT ||
+        new_pos >= SSD1309_WIDTH * SSD1309_HEIGHT) return false;
+    if (old_pos == new_pos) return true;
+    return write_pixel_byte(disp, old_pos, 0u) &&
+           write_pixel_byte(disp, new_pos, 1u << ((new_pos / SSD1309_WIDTH) & 7u));
 }
 
 void ssd1309_clear(ssd1309_t *disp) {

@@ -14,6 +14,7 @@
 #include "config_store.h"
 #include <string.h>
 #include <math.h>
+#include <stddef.h>
 #include "pico/stdlib.h"
 #include "hardware/flash.h"
 #include "hardware/sync.h"
@@ -85,7 +86,27 @@ bool config_store_load(dspmax_runtime_config_t *cfg, volume_pot_cal_t *pot_cal) 
     return true;
 }
 
-bool config_store_save(const dspmax_runtime_config_t *cfg, const volume_pot_cal_t *pot_cal) {
+/* Preserve the v2 audio record and CRC byte-for-byte. Older pages have
+ * erased bytes here, so they automatically select the display defaults. */
+typedef struct {
+    uint8_t version;
+    oled_settings_t settings;
+    uint32_t crc32;
+} display_record_t;
+_Static_assert(sizeof(config_blob_t) + sizeof(display_record_t) <= FLASH_PAGE_SIZE,
+               "Display settings must fit the existing page");
+
+oled_settings_t config_store_display(void) {
+    display_record_t r;
+    memcpy(&r, (const void *)(XIP_BASE + CONFIG_FLASH_OFFSET + sizeof(config_blob_t)), sizeof(r));
+    if (r.version == 1u && r.crc32 == calc_crc32(&r, offsetof(display_record_t, crc32)) &&
+        oled_settings_valid(&r.settings)) return r.settings;
+    return (oled_settings_t)OLED_DEFAULTS;
+}
+
+bool config_store_save(const dspmax_runtime_config_t *cfg, const volume_pot_cal_t *pot_cal,
+                       const oled_settings_t *display) {
+    if (!display || !oled_settings_valid(display)) return false;
     if (!cfg || !pot_cal) {
         return false;
     }
@@ -102,10 +123,13 @@ bool config_store_save(const dspmax_runtime_config_t *cfg, const volume_pot_cal_
     blob.crc32     = calc_crc32(&blob, sizeof(config_blob_t) - sizeof(uint32_t));
     memcpy(page, &blob, sizeof(blob));
 
+    display_record_t r = {.version = 1u, .settings = *display};
+    r.crc32 = calc_crc32(&r, offsetof(display_record_t, crc32));
+    memcpy(page + sizeof(blob), &r, sizeof(r));
     flash_write_sector(page);
 
     /* Read-Back-Verifikation ueber XIP */
-    return (memcmp((const void *)(XIP_BASE + CONFIG_FLASH_OFFSET), &blob, sizeof(blob)) == 0);
+    return (memcmp((const void *)(XIP_BASE + CONFIG_FLASH_OFFSET), page, sizeof(page)) == 0);
 }
 
 bool config_store_factory_reset(void) {

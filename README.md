@@ -20,6 +20,26 @@ See [`docs/DFMAX_SPEC.md`](docs/DFMAX_SPEC.md) for the full architecture specifi
 - **All 7 Audiophile FIR Filters Active:** `Lin Sharp 255T`, `Lin Slow 63T`, `Apodizing 127T`, `MinPh Sharp 96T`, `MinPh Slow 48T`, `Low Disp 64T`, `Super Slow 8T`.
 - **Strict Spec Enforcement (`dac_enforce_spec()`):** Only datasheet-valid interfaces, topologies, word widths, OSRs, MCLK locks, and DEM options can be selected.
 
+## OLED saver
+
+Open **System → Display** using the encoder or the UART menu. Press to cycle
+each value. Use **System → Save Config** to retain changes across restarts.
+Existing saves keep their audio settings and start with the display defaults.
+
+The display starts at 50% contrast, dims to 20% after 30 seconds, then shows
+one moving pixel at 2% after 120 seconds. It stays on throughout playback.
+The pixel moves every 250 ms and visits all 8,192 locations before repeating.
+The indicator shows that the UI is running, even without an audio lock.
+
+Both timers count from the last interaction. Set either timer to Off to skip
+that stage. Pixel mode takes priority. The two lower contrast levels are capped
+at the preceding brightness. Home shift moves the home screen vertically by
+one row each minute. Menu pages stay fixed.
+
+The first encoder action in pixel mode restores the current screen without
+changing a setting. Volume pot changes take effect immediately. Audio activity
+and UART status polling leave the saver running.
+
 ## Validation
 - Host UBSan tests: `wsl.exe -d Ubuntu -- bash tests/run_all_tests.sh` (**12 / 12 PASS**, UBSan clean).
 - RP2350 Release build: `cmake --build build --config Release` (`381 MHz`, `1.25 V`, Flash `÷5`, `pico2`).

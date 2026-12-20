@@ -31,6 +31,8 @@ typedef struct {
 bool ssd1309_init(ssd1309_t *disp, i2c_inst_t *i2c, uint8_t i2c_addr);
 
 /* Zeichenoperationen im lokalen Framebuffer */
+bool ssd1309_view(ssd1309_t *disp, uint8_t contrast, uint8_t start_line);
+bool ssd1309_move_pixel(ssd1309_t *disp, uint16_t old_pos, uint16_t new_pos);
 void ssd1309_clear(ssd1309_t *disp);
 void ssd1309_set_pixel(ssd1309_t *disp, uint8_t x, uint8_t y, bool on);
 void ssd1309_fill_rect(ssd1309_t *disp, uint8_t x, uint8_t y, uint8_t w, uint8_t h, bool on);

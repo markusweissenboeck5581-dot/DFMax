@@ -46,6 +46,7 @@ add_executable(DFMax
         src/fir_filter.c
         src/siggen.c
         src/ssd1309.c
+        src/oled_saver.c
         src/rotary_encoder.c
         src/volume_pot.c
         src/uart_parser.c
