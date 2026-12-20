@@ -12,7 +12,7 @@
  *   dac    <bb24 | bb20 | bb18 | bb16 | tda1387 | tda1541_sim | tda1541_bal | tda1540 | tda1541_staggered>
  *   bits   <14 | 16 | 18 | 20 | 24>
  *   dither <on | off>
- *   shaper <0 | 1 | 2>
+ *   shaper <0 | 1 | 2 | auto>
  *   slew   <off | lim>
  *   dem    <off | 1/8 | 1/4 | 1/2 | 1x | 2x | 3x> | dem spread <off | sin | cos>
  *   fs     <44100 | 48000 | 88200 | 96000 | 176400 | 192000> | fs auto <on | off>
@@ -293,6 +293,7 @@ static void parse_line(const char *line, uart_cmd_t *cmd) {
         { "tda1541_staggered", DSPMAX_DAC_TDA1541_STAG    }, { "sony_staggered", DSPMAX_DAC_TDA1541_STAG    }, { "staggered", DSPMAX_DAC_TDA1541_STAG }
     };
     static const cmd_map_entry_t k_shaper_map[] = {
+        { "auto", DSPMAX_SHAPER_AUTO },
         { "0", DSPMAX_SHAPER_OFF }, { "off", DSPMAX_SHAPER_OFF },
         { "1", DSPMAX_SHAPER_1ST }, { "1st", DSPMAX_SHAPER_1ST },
         { "2", DSPMAX_SHAPER_2ND }, { "2nd", DSPMAX_SHAPER_2ND }
@@ -645,7 +646,7 @@ void uart_parser_print_help(void) {
     printf("                               : Legacy DAC alias\n");
     printf("  bits   <14|16|18|20|24>      : Set output word width\n");
     printf("  dither <on|off>              : TPDF dithering on/off\n");
-    printf("  shaper <0|1|2>               : Noise shaper (0=OFF, 1=1st, 2=2nd-Order)\n");
+    printf("  shaper <0|1|2|auto>               : Noise shaper (0=OFF, 1=1st, 2=2nd-Order)\n");
     printf("  slew   <off|lim>             : PIO slew/drive (off=FAST/12mA, lim=SLOW 2/4mA)\n");
     printf("  dem    <off|1/8|1/4|1/2|1x|2x|3x> | dem spread <off|sin|cos>\n");
     printf("                               : Dual DEM clock (relative to Fs) & +/-10 Hz spread\n");

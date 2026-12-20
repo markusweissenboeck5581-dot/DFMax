@@ -83,7 +83,9 @@
 #define DSPMAX_VOL_DEFAULT_STEP     80u     /* Fallback-Startpegel */
 #define DSPMAX_VOL_DIM_STEP         54u     /* Studio-DIM-Pegel (~ -20 bis -24 dB) */
 #define DSPMAX_VOL_MIN_DB           (-80.0f) /* <= -80.0 dB corresponds to Mute (Step 0) */
-#define DSPMAX_ISO_HEADROOM_DB      (-4.0f)  /* Hard-wired Intersample-Over Headroom at 4x/8x OSR */
+#ifndef DSPMAX_ISO_HEADROOM_DB
+#define DSPMAX_ISO_HEADROOM_DB (-4.0f)
+#endif
 #define DSPMAX_VOL_RAMP_DEFAULT_MS  12u      /* Default gain smoother time constant (ms) */
 
 /* --- Dual-TCXO (512x Fs_base, Low-Noise-LDO, Tri-State OE Break-Before-Make) ---
@@ -163,6 +165,7 @@ typedef enum {
 } dspmax_input_source_t;
 
 /* --- Noise-Shaper-Ordnung (bei 1x NOS wird NS automatisch auf 0 umgangen) --- */
+#define DSPMAX_SHAPER_AUTO          3u
 #define DSPMAX_SHAPER_OFF           0u      /* Kein Noise-Shaping (nur TPDF / Rundung) */
 #define DSPMAX_SHAPER_1ST           1u      /* 1. Ordnung (YSF210B-Standard, 1 - z^-1) */
 #define DSPMAX_SHAPER_2ND           2u      /* 2. Ordnung (gedaempft, fuer TDA1540/TDA1541) */
@@ -306,7 +309,7 @@ typedef struct {
     uint8_t               osr_factor;     /* 1, 2, 4, oder 8 */
     uint8_t               output_bits;    /* 24, 20, 18, 16, oder 14 */
     bool                  dither_enabled; /* TPDF Dither ein/aus */
-    uint8_t               shaper_order;   /* 0 = OFF, 1 = 1st-Order, 2 = 2nd-Order */
+    uint8_t               shaper_order;   /* 0 = OFF, 1 = 1st-Order, 2 = 2nd-Order, 3 = Auto */
     bool                  slew_limit;     /* false = OFF (FAST/12mA), true = LIM (SLOW 2/4mA) */
     dspmax_dem_mode_t     dem_mode;       /* Dual-DEM-Takt (OFF, 1/8 .. 3x Fs) */
     dspmax_dem_spread_t   dem_spread;     /* Spread-DEM (OFF / SIN / COS, +/- 10 Hz) */

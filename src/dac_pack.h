@@ -23,6 +23,7 @@ typedef enum {
     TX_STD_LJ_64_BAL,   /* 2-wire Dual-Mono Balanced LJ 64-BCK */
     TX_STD_RJ_32,       /* 1-wire Right-Justified 32-BCK (16-bit slots, GP6) */
     TX_STD_RJ_64,       /* 1-wire Right-Justified 64-BCK (16..24-bit right-aligned, GP6) */
+    TX_STD_RJ_48,       /* TDA1549, two 24-bit slots */
     TX_STD_RJ_64_BAL    /* 2-wire Dual-Mono Balanced RJ 64-BCK */
 } dac_tx_transport_t;
 
@@ -41,6 +42,7 @@ static inline uint32_t dac_transport_cycles_per_sample(dac_tx_transport_t t, uin
         case TX_TDA1387_BAL:
         case TX_STD_I2S_32:
         case TX_STD_RJ_32:      return 64u;
+        case TX_STD_RJ_48:      return 96u;
         case TX_STD_I2S_64:
         case TX_STD_I2S_64_BAL:
         case TX_STD_LJ_64:
@@ -62,6 +64,7 @@ static inline uint32_t dac_transport_bits_per_sample(dac_tx_transport_t t, uint8
         case TX_TDA_STAG_BAL:
         case TX_STD_I2S_32:
         case TX_STD_RJ_32:      return 32u;
+        case TX_STD_RJ_48:      return 48u;
         case TX_TDA1387_BAL:
         case TX_STD_I2S_64:
         case TX_STD_LJ_64:
@@ -259,6 +262,15 @@ static inline void __not_in_flash_func(pack_osr_block_for_transport)(
             break;
         }
 
+        case TX_STD_RJ_48: {
+            /* Two stereo frames fill three DMA words. */
+            bitwriter_t bw = { .out = block };
+            for (uint32_t s = 0; s < osr_samples; ++s) {
+                bw_push(&bw, slot_word_rj(apply_phase(l_samples[s], phase_invert), native_bits), 24u);
+                bw_push(&bw, slot_word_rj(apply_phase(r_samples[s], phase_invert), native_bits), 24u);
+            }
+            break;
+        }
         case TX_STD_RJ_64: {
             for (uint32_t s = 0; s < osr_samples; ++s) {
                 block[2u * s]      = slot_word_rj(apply_phase(l_samples[s], phase_invert), native_bits);

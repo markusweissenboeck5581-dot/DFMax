@@ -110,7 +110,7 @@ static const dac_target_desc_t g_dac_targets[DAC_TARGET_COUNT] = {
       DAC_CAP_TOP_SE | DAC_CAP_TOP_BAL | DAC_CAP_TOP_STAG | DAC_CAP_TOP_STAG_BAL |
       DAC_CAP_B32_OPT },
     { DAC_TARGET_TDA1543,  DAC_VENDOR_PHILIPS, "tda1543",  "TDA1543",
-      14u, 16u, 2u, DAC_BUS_I2S, DAC_TOP_SE, 0u, 384000u, 384000u, 18400000u,
+      14u, 16u, 2u, DAC_BUS_I2S, DAC_TOP_SE, 0u, 192000u, 192000u, 9200000u,
       DAC_CAP_BUS_I2S | DAC_CAP_TOP_SE | DAC_CAP_TOP_BAL | DAC_CAP_B32_OPT },
     { DAC_TARGET_TDA1543A, DAC_VENDOR_PHILIPS, "tda1543a", "TDA1543A",
       14u, 16u, 2u, DAC_BUS_RJ, DAC_TOP_SE, 0u, 384000u, 384000u, 18400000u,
@@ -119,8 +119,8 @@ static const dac_target_desc_t g_dac_targets[DAC_TARGET_COUNT] = {
       14u, 16u, 2u, DAC_BUS_RJ, DAC_TOP_SE, 0u, 384000u, 384000u, 18400000u,
       DAC_CAP_BUS_RJ | DAC_CAP_TOP_SE | DAC_CAP_B32_OPT },
     { DAC_TARGET_TDA1549,  DAC_VENDOR_PHILIPS, "tda1549",  "TDA1549",
-      16u, 18u, 1u, DAC_BUS_I2S, DAC_TOP_SE, 0u, 384000u, 384000u, 25000000u,
-      DAC_CAP_BUS_I2S | DAC_CAP_BUS_RJ | DAC_CAP_TOP_SE },
+      16u, 18u, 1u, DAC_BUS_RJ, DAC_TOP_SE, 0u, 192000u, 192000u, 9216000u,
+      DAC_CAP_BUS_RJ | DAC_CAP_TOP_SE },
 
     /* --- Burr-Brown (8) --- */
     { DAC_TARGET_PCM56P,  DAC_VENDOR_BURRBROWN, "pcm56p",  "PCM56P",
@@ -191,7 +191,7 @@ static const dac_target_desc_t g_dac_targets[DAC_TARGET_COUNT] = {
       14u, 16u, 2u, DAC_BUS_RJ, DAC_TOP_SE, 0u, 384000u, 384000u, 18400000u,
       DAC_CAP_BUS_RJ | DAC_CAP_BUS_BB_RJ | DAC_CAP_TOP_SE | DAC_CAP_B32_OPT },
     { DAC_TARGET_UPD6376, DAC_VENDOR_OTHER, "upd6376", "uPD6376",
-      14u, 16u, 2u, DAC_BUS_BB_RJ, DAC_TOP_SE, 0u, 384000u, 384000u, 18400000u,
+      14u, 16u, 2u, DAC_BUS_BB_RJ, DAC_TOP_SE, 0u, 384000u, 384000u, 10000000u,
       DAC_CAP_BUS_BB_RJ | DAC_CAP_TOP_SE },
     { DAC_TARGET_GENERIC, DAC_VENDOR_OTHER, "generic", "Generic R-2R",
       14u, 24u, 1u, DAC_BUS_I2S, DAC_TOP_SE, 0u, 384000u, 384000u, 25000000u,
@@ -348,53 +348,6 @@ static inline bool dac_is_bits_allowed(const dac_target_desc_t *d, uint8_t bits)
     return (bits >= d->min_bits) && (bits <= d->native_bits);
 }
 
-static inline uint8_t dac_effective_bck_per_sample(const dac_target_desc_t *d,
-                                                   uint8_t bus, uint8_t top,
-                                                   uint8_t flags, uint8_t bits) {
-    if (top == DAC_TOP_STAG || top == DAC_TOP_STAG_BAL || bus == DAC_BUS_TDA_STAG) return 16u;
-    if (bus == DAC_BUS_TDA_SIM) return bits;
-    if (bus == DAC_BUS_BB_RJ) return (bits >= 20u) ? 30u : 20u;
-    if ((flags & TARGET_FLAG_B32) != 0u && (d->cap_flags & DAC_CAP_B32_OPT) != 0u) return 32u;
-    if (d->id == DAC_TARGET_TDA1387 && top == DAC_TOP_BAL) return 32u;
-    return 64u;
-}
-
-static inline bool dac_is_osr_allowed(const dac_target_desc_t *d,
-                                      uint8_t bus, uint8_t top,
-                                      uint8_t flags, uint8_t bits,
-                                      uint32_t fs_hz, uint8_t osr) {
-    if (!d || fs_hz == 0u) return false;
-    if (osr != DSPMAX_OSR_1X && osr != DSPMAX_OSR_2X &&
-        osr != DSPMAX_OSR_4X && osr != DSPMAX_OSR_8X) return false;
-
-    const uint32_t fs_out = fs_hz * (uint32_t)osr;
-    const bool oc_on = ((flags & TARGET_FLAG_OC8X) != 0u) && ((d->cap_flags & DAC_CAP_OC_8X) != 0u);
-    const uint32_t max_fs = oc_on ? d->max_fs_oc_hz : d->max_fs_std_hz;
-    if (fs_out > max_fs) return false;
-
-    const uint32_t bck = (uint32_t)dac_effective_bck_per_sample(d, bus, top, flags, bits);
-    if ((uint64_t)fs_out * (uint64_t)bck > (uint64_t)d->max_bck_hz) return false;
-
-    if ((d->cap_flags & DAC_CAP_MCLK_REQ) != 0u && d->min_mclk_ratio > 0u) {
-        const uint32_t mclk_hz = ((fs_hz % 44100u) == 0u) ? 11289600u : 12288000u;
-        if ((mclk_hz / fs_out) < (uint32_t)d->min_mclk_ratio) return false;
-    }
-    return true;
-}
-
-static inline uint8_t dac_max_osr_for_cfg(const dspmax_runtime_config_t *cfg) {
-    const dac_target_desc_t *d = dac_target_find(cfg->target_dac_id);
-    const uint8_t cands[4] = { 8u, 4u, 2u, 1u };
-    for (uint32_t i = 0u; i < 4u; ++i) {
-        if (dac_is_osr_allowed(d, cfg->target_bus_fmt, cfg->target_topology,
-                               cfg->target_flags, cfg->output_bits,
-                               cfg->sample_rate_hz, cands[i])) {
-            return cands[i];
-        }
-    }
-    return 1u;
-}
-
 static inline dac_tx_transport_t dac_resolve_transport(const dspmax_runtime_config_t *cfg) {
     const uint8_t bus   = cfg->target_bus_fmt;
     const uint8_t top   = cfg->target_topology;
@@ -418,11 +371,74 @@ static inline dac_tx_transport_t dac_resolve_transport(const dspmax_runtime_conf
         case DAC_BUS_LJ:
             return is_bal ? TX_STD_LJ_64_BAL : TX_STD_LJ_64;
         case DAC_BUS_RJ:
+            if (cfg->target_dac_id == DAC_TARGET_TDA1549) return TX_STD_RJ_48;
             if (is_bal) return TX_STD_RJ_64_BAL;
             return b32 ? TX_STD_RJ_32 : TX_STD_RJ_64;
         default:
             return TX_BB_RJ;
     }
+}
+
+static inline bool dac_can_select_b32(const dac_target_desc_t *d, uint8_t bus, uint8_t top) {
+    return (d->cap_flags & DAC_CAP_B32_OPT) && top == DAC_TOP_SE &&
+           (bus == DAC_BUS_I2S || bus == DAC_BUS_RJ);
+}
+
+/* Quantizer precision can be lower than the DAC input register width.
+ * Generic R-2R has a selectable width. BB PIO always shifts at least 16. */
+static inline uint8_t dac_wire_bits(const dac_target_desc_t *d, uint8_t bus, uint8_t bits) {
+    if (d->id != DAC_TARGET_GENERIC) return d->native_bits;
+    return bus == DAC_BUS_BB_RJ && bits < 16u ? 16u : bits;
+}
+
+/* Check peak BCK during shifting, including frames with a latch gap. */
+static inline uint8_t dac_effective_bck_per_sample(const dac_target_desc_t *d,
+                                                   uint8_t bus, uint8_t top,
+                                                   uint8_t flags, uint8_t bits) {
+    const dspmax_runtime_config_t cfg = {
+        .target_dac_id = d->id, .target_bus_fmt = bus, .target_topology = top,
+        .target_flags = dac_can_select_b32(d, bus, top) ? flags : 0u
+    };
+    return dac_transport_cycles_per_sample(dac_resolve_transport(&cfg), dac_wire_bits(d, bus, bits)) / 2u;
+}
+
+static inline bool dac_is_osr_allowed(const dac_target_desc_t *d,
+                                      uint8_t bus, uint8_t top,
+                                      uint8_t flags, uint8_t bits,
+                                      uint32_t fs_hz, uint8_t osr) {
+    if (!d || fs_hz == 0u) return false;
+    if (osr != DSPMAX_OSR_1X && osr != DSPMAX_OSR_2X &&
+        osr != DSPMAX_OSR_4X && osr != DSPMAX_OSR_8X) return false;
+
+    const uint64_t fs_out = (uint64_t)fs_hz * (uint32_t)osr;
+    const bool oc_on = ((flags & TARGET_FLAG_OC8X) != 0u) && ((d->cap_flags & DAC_CAP_OC_8X) != 0u);
+    const uint32_t max_fs = oc_on ? d->max_fs_oc_hz : d->max_fs_std_hz;
+    if (fs_out > max_fs) return false;
+
+    const uint32_t bck = (uint32_t)dac_effective_bck_per_sample(d, bus, top, flags, bits);
+    /* Retain the original overclock ceiling only with explicit OC8X. */
+    const uint32_t limit = (d->id == DAC_TARGET_TDA1541A && !oc_on)
+                               ? 6400000u : d->max_bck_hz;
+    if (fs_out * bck > limit) return false;
+
+    if ((d->cap_flags & DAC_CAP_MCLK_REQ) != 0u && d->min_mclk_ratio > 0u) {
+        const uint32_t mclk_hz = ((fs_hz % 44100u) == 0u) ? 11289600u : 12288000u;
+        if ((mclk_hz / fs_out) < (uint32_t)d->min_mclk_ratio) return false;
+    }
+    return true;
+}
+
+static inline uint8_t dac_max_osr_for_cfg(const dspmax_runtime_config_t *cfg) {
+    const dac_target_desc_t *d = dac_target_find(cfg->target_dac_id);
+    const uint8_t cands[4] = { 8u, 4u, 2u, 1u };
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        if (dac_is_osr_allowed(d, cfg->target_bus_fmt, cfg->target_topology,
+                               cfg->target_flags, cfg->output_bits,
+                               cfg->sample_rate_hz, cands[i])) {
+            return cands[i];
+        }
+    }
+    return 1u;
 }
 
 static inline dspmax_dac_mode_t dac_sync_legacy_mode(const dspmax_runtime_config_t *cfg) {
@@ -465,9 +481,7 @@ static inline uint32_t dac_enforce_spec(dspmax_runtime_config_t *cfg) {
         adj |= DAC_ADJ_OC;
     }
     if ((cfg->target_flags & TARGET_FLAG_B32) != 0u &&
-        ((d->cap_flags & DAC_CAP_B32_OPT) == 0u || cfg->target_bus_fmt == DAC_BUS_BB_RJ ||
-         cfg->target_bus_fmt == DAC_BUS_TDA_SIM || cfg->target_bus_fmt == DAC_BUS_TDA_STAG ||
-         cfg->target_bus_fmt == DAC_BUS_LJ)) {
+        !dac_can_select_b32(d, cfg->target_bus_fmt, cfg->target_topology)) {
         cfg->target_flags &= (uint8_t)~TARGET_FLAG_B32;
         adj |= DAC_ADJ_B32;
     }
@@ -489,11 +503,21 @@ static inline uint32_t dac_enforce_spec(dspmax_runtime_config_t *cfg) {
         cfg->dem_spread = DSPMAX_DEM_SPREAD_OFF;
         adj |= DAC_ADJ_DEM;
     }
-    if (cfg->shaper_order >= DSPMAX_SHAPER_2ND && !cfg->dither_enabled) {
+    if (cfg->shaper_order == DSPMAX_SHAPER_2ND && !cfg->dither_enabled) {
         cfg->dither_enabled = true;
         adj |= DAC_ADJ_DITHER;
     }
 
+    /* Keep a legal 1x path for high-rate single-ended inputs. */
+    if (cfg->output_bits <= 16u && dac_can_select_b32(d, cfg->target_bus_fmt, cfg->target_topology) &&
+        !(cfg->target_flags & TARGET_FLAG_B32) &&
+        !dac_is_osr_allowed(d, cfg->target_bus_fmt, cfg->target_topology, cfg->target_flags,
+                            cfg->output_bits, cfg->sample_rate_hz, 1u) &&
+        dac_is_osr_allowed(d, cfg->target_bus_fmt, cfg->target_topology, cfg->target_flags | TARGET_FLAG_B32,
+                           cfg->output_bits, cfg->sample_rate_hz, 1u)) {
+        cfg->target_flags |= TARGET_FLAG_B32;
+        adj |= DAC_ADJ_B32;
+    }
     const uint8_t max_osr = dac_max_osr_for_cfg(cfg);
     if (cfg->osr_factor > max_osr ||
         (cfg->osr_factor != 1u && cfg->osr_factor != 2u &&

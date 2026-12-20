@@ -249,7 +249,24 @@ int main(void) {
     watchdog_update();
 
     /* 6. Echtzeit-Audio-Engine (Relais bleibt aus; Freigabe nur ueber Supervisor) */
+#if DFMAX_MUTED_BENCH
+    /* Reproducible free-running workload. Leave the relay off and skip
+     * the UI/supervisor, so no user configuration is saved or unmuted. */
+    start_cfg = (dspmax_runtime_config_t)DSPMAX_RUNTIME_CONFIG_DEFAULT;
+    start_cfg.sample_rate_hz = 48000u;
+    start_cfg.shaper_order = DSPMAX_SHAPER_2ND;
+    start_cfg.volume_step = 0u;
+#endif
     audio_engine_init(&start_cfg);
+#if DFMAX_MUTED_BENCH
+    audio_engine_set_mute(true);
+    audio_engine_set_siggen_freq(997.0f);
+    audio_engine_set_siggen_wave(SIGGEN_WAVE_SINE);
+    while (true) {
+        watchdog_update();
+        tight_loop_contents();
+    }
+#endif
     watchdog_update();
 
     /* 7. Power-On-Self-Test */

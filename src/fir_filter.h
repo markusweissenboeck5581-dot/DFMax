@@ -44,6 +44,7 @@ typedef struct {
     uint32_t s3_pos;
 
     /* TPDF-Dither-PRNG, Q32.32 2-Tap-Fehlerzustand & Q0.31 geglaetteter Lautstaerke-Gain */
+    uint32_t peak_abs_q29; /* Post-volume, before quantization */
     uint32_t prng_state;
     int64_t  ns_err1_q32;
     int64_t  ns_err2_q32;

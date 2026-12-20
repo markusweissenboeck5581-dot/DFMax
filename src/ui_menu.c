@@ -153,6 +153,7 @@ static const char *filter_short(dspmax_filter_mode_t f) {
 }
 
 static const char *shaper_short(uint8_t order) {
+    if (order == DSPMAX_SHAPER_AUTO) return "Auto";
     if (order == DSPMAX_SHAPER_2ND) return "2nd";
     if (order == DSPMAX_SHAPER_1ST) return "1st";
     return "OFF";
@@ -438,7 +439,7 @@ static void format_item_label(menu_state_t s, uint8_t idx, char *buf, size_t len
         }
         case MENU_STATE_QUANT: {
             if (idx == 0u)      snprintf(buf, len, " Bits: %u (max %u)", (unsigned)cfg.output_bits, (unsigned)td->native_bits);
-            else if (idx == 1u) snprintf(buf, len, " Dither: %s", cfg.dither_enabled ? (cfg.shaper_order >= 2u ? "ON*" : "ON") : "OFF");
+            else if (idx == 1u) snprintf(buf, len, " Dither: %s", cfg.dither_enabled ? (cfg.shaper_order == 2u ? "ON*" : "ON") : "OFF");
             else if (idx == 2u) snprintf(buf, len, " Shaper: %s", shaper_short(cfg.shaper_order));
             else                snprintf(buf, len, " Soft-Mute: %s", st.muted ? "ON" : "OFF");
             break;
@@ -555,7 +556,7 @@ static void render_target_pinout(void) {
     const dac_tx_transport_t tr = dac_resolve_transport(&cfg);
     const bool inv = dac_transport_uses_inv_sm1(tr);
     const bool two_wire = (tr != TX_STD_I2S_32 && tr != TX_STD_I2S_64 &&
-                           tr != TX_STD_LJ_64 && tr != TX_STD_RJ_32 && tr != TX_STD_RJ_64);
+                           tr != TX_STD_LJ_64 && tr != TX_STD_RJ_32 && tr != TX_STD_RJ_48 && tr != TX_STD_RJ_64);
     char line[32];
     draw_header(td->oled_name);
     snprintf(line, sizeof(line), "P09/GP6 : %s", two_wire ? "DATA_L+" : "DATA");
@@ -650,6 +651,8 @@ static void print_uart_status(void) {
     const dac_target_desc_t *td = dac_target_find(cfg.target_dac_id);
 
     printf("\n=== DFMax Status ===\n");
+    if (!audio_engine_is_osr_valid_active(cfg.osr_factor))
+        printf("  Output disabled: rate exceeds target limits even at 1x.\n");
     printf("  Source : %s | Fs=%lu Hz | Auto-Fs=%s | Lock=%s | FIFO=%lu/%u\n",
            source_name(cfg.input_source), (unsigned long)cfg.sample_rate_hz,
            cfg.auto_fs ? "ON" : "OFF", st.rx_locked ? "YES" : "NO",
@@ -681,7 +684,7 @@ static void print_target_pinout_uart(void) {
     const dac_tx_transport_t tr = dac_resolve_transport(&cfg);
     const bool inv = dac_transport_uses_inv_sm1(tr);
     const bool two = (tr != TX_STD_I2S_32 && tr != TX_STD_I2S_64 &&
-                      tr != TX_STD_LJ_64 && tr != TX_STD_RJ_32 && tr != TX_STD_RJ_64);
+                      tr != TX_STD_LJ_64 && tr != TX_STD_RJ_32 && tr != TX_STD_RJ_48 && tr != TX_STD_RJ_64);
     printf("\n--- DFMax Target Pinout: %s (%s / %s) ---\n",
            td->oled_name, dac_bus_short(cfg.target_bus_fmt), dac_top_short(cfg.target_topology));
     printf("  P09 GP6  : %s\n", two ? "DATA_L+" : "DATA");
@@ -997,7 +1000,7 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             } else if (idx == 1u) {
                 audio_engine_set_dither(!cfg.dither_enabled);
             } else if (idx == 2u) {
-                audio_engine_set_shaper_order((uint8_t)((cfg.shaper_order + 1u) % 3u));
+                audio_engine_set_shaper_order((uint8_t)((cfg.shaper_order + 1u) % 4u));
             } else {
                 audio_engine_set_mute(!st.muted);
             }
@@ -1170,14 +1173,15 @@ static void handle_uart_cmd(const uart_cmd_t *cmd) {
             }
             break;
         case UART_CMD_TARGET_SET_BCK: {
-            if ((td->cap_flags & DAC_CAP_B32_OPT) == 0u) {
+            if (!dac_can_select_b32(td, cfg.target_bus_fmt, cfg.target_topology)) {
                 printf("ERR: %s has fixed frame BCK.\n", td->oled_name);
                 break;
             }
             const uint8_t nf = cmd->arg.flag ? (uint8_t)(cfg.target_flags | TARGET_FLAG_B32)
                                              : (uint8_t)(cfg.target_flags & ~TARGET_FLAG_B32);
             const uint32_t adj = audio_engine_set_target_flags(nf);
-            printf("OK: BCK = %s\n", cmd->arg.flag ? "32" : "64");
+            audio_engine_get_config(&cfg);
+            printf("OK: BCK = %s\n", (cfg.target_flags & TARGET_FLAG_B32) ? "32" : "64");
             print_adj_note(adj);
             g_oled_dirty = true;
             break;

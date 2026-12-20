@@ -80,6 +80,8 @@ static uint32_t                   g_block_osr_samples  = 32u;
 static dac_tx_transport_t         g_active_transport   = TX_BB_RJ;
 static int32_t                    g_gain_alpha_q31     = 1;
 
+static bool g_rate_blocked;
+static uint8_t g_wire_bits;
 static volatile bool     g_muted     = false;
 static volatile bool     g_rx_locked = false;
 static volatile uint32_t g_underruns = 0u;
@@ -368,7 +370,7 @@ static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint
         audio_dma_rx_read_block(&g_audio_dma, in_left_blk, g_in_right_blk, frames);
     }
 
-    /* Q0.31 Ziel-Gain (Volume + Soft-Mute + hard-wired -4 dB ISO-Headroom bei OSR) */
+    /* Q0.31 Ziel-Gain (Volume + Soft-Mute + configurable ISO-Headroom bei OSR) */
     const uint8_t vstep     = (block_cfg.volume_step <= DSPMAX_VOL_STEPS_MAX)
                                   ? block_cfg.volume_step
                                   : DSPMAX_VOL_STEPS_MAX;
@@ -451,7 +453,7 @@ static void __not_in_flash_func(audio_tx_block_fill_inner)(uint32_t *block, uint
     const uint32_t t_pk0 = perf_diag_now_c0();
 #endif
     pack_osr_block_for_transport(g_active_transport,
-                                 block_cfg.output_bits,
+                                 g_wire_bits,
                                  (block_cfg.target_flags & TARGET_FLAG_PHASE_INV) != 0u,
                                  osr_n,
                                  g_out_left_blk,
@@ -646,7 +648,9 @@ static void load_and_init_dac_pio(const dspmax_runtime_config_t *cfg) {
 
     const uint32_t fs_hz     = cfg->sample_rate_hz;
     const uint8_t  osr_factor = cfg->osr_factor;
-    const uint8_t  bits      = cfg->output_bits;
+    const uint8_t bits = dac_wire_bits(dac_target_find(cfg->target_dac_id),
+                                       cfg->target_bus_fmt, cfg->output_bits);
+    g_wire_bits = bits;
     const uint32_t osr_fs_hz = fs_hz * (uint32_t)osr_factor;
     const dac_tx_transport_t tr = dac_resolve_transport(cfg);
     g_active_transport       = tr;
@@ -747,13 +751,14 @@ static void load_and_init_dac_pio(const dspmax_runtime_config_t *cfg) {
 
         case TX_STD_LJ_64:
         case TX_STD_RJ_32:
+        case TX_STD_RJ_48:
         case TX_STD_RJ_64:
             g_dac_prog     = &dac_out_std_lj_se_program;
             g_dac_prog_off = pio_add_program(g_dac_pio, g_dac_prog);
             dac_out_std_lj_se_program_init(g_dac_pio, g_sm_dac, g_dac_prog_off,
                                            DSPMAX_DAC_OUT_DOL_PIN,
                                            DSPMAX_DAC_OUT_BCKO_PIN,
-                                           (tr == TX_STD_RJ_32) ? 16u : 32u,
+                                           dac_transport_cycles_per_sample(tr, bits) / 4u,
                                            osr_fs_hz);
             break;
 
@@ -780,7 +785,7 @@ static void load_and_init_dac_pio(const dspmax_runtime_config_t *cfg) {
 
     /* Single-wire SE serial outputs don't drive DOR (GP7) -> hold safely LOW */
     if (tr == TX_STD_I2S_32 || tr == TX_STD_I2S_64 ||
-        tr == TX_STD_LJ_64  || tr == TX_STD_RJ_32  || tr == TX_STD_RJ_64) {
+        tr == TX_STD_LJ_64  || tr == TX_STD_RJ_32 || tr == TX_STD_RJ_48 || tr == TX_STD_RJ_64) {
         gpio_init(DSPMAX_DAC_OUT_DOR_PIN);
         gpio_set_dir(DSPMAX_DAC_OUT_DOR_PIN, GPIO_OUT);
         gpio_put(DSPMAX_DAC_OUT_DOR_PIN, false);
@@ -816,6 +821,15 @@ static void load_and_init_dac_pio(const dspmax_runtime_config_t *cfg) {
 }
 
 static void enable_all_pios_in_sync(void) {
+    /* TX machines are still disabled. Never clock an impossible frame. */
+    g_rate_blocked = !dac_is_osr_allowed(dac_target_find(g_cfg.target_dac_id),
+        g_cfg.target_bus_fmt, g_cfg.target_topology, g_cfg.target_flags,
+        g_cfg.output_bits, g_cfg.sample_rate_hz, g_cfg.osr_factor);
+    if (g_rate_blocked) {
+        audio_dma_stop_tx(&g_audio_dma);
+        relay_drop();
+        return;
+    }
     const bool use_inv = dac_transport_uses_inv_sm1(g_active_transport);
     while (pio_sm_is_tx_fifo_empty(g_dac_pio, g_sm_dac)) {
         tight_loop_contents();
@@ -858,7 +872,7 @@ static void apply_dac_and_dma_reconfig_stopped(bool switch_tcxo) {
                         (uint8_t)g_cfg.filter_mode,
                         g_block_input_frames);
     audio_dma_rx_reset_read_ptr(&g_audio_dma);
-    const uint32_t words  = dac_transport_tx_block_words(g_active_transport, g_cfg.output_bits, g_block_osr_samples);
+    const uint32_t words  = dac_transport_tx_block_words(g_active_transport, g_wire_bits, g_block_osr_samples);
     const bool     is_bal = dac_transport_uses_inv_sm1(g_active_transport);
     restore_interrupts(save);
 
@@ -984,7 +998,7 @@ void audio_engine_init(const dspmax_runtime_config_t *initial_cfg) {
     audio_dma_init(&g_audio_dma,
                    g_rx_pio, g_sm_i2s_in,
                    g_dac_pio, g_sm_dac, g_sm_dac_inv,
-                   dac_transport_tx_block_words(g_active_transport, g_cfg.output_bits, g_block_osr_samples),
+                   dac_transport_tx_block_words(g_active_transport, g_wire_bits, g_block_osr_samples),
                    dac_transport_uses_inv_sm1(g_active_transport));
     audio_dma_set_rx_target_frames(&g_audio_dma, g_cfg.fifo_target_frames);
 
@@ -1158,16 +1172,16 @@ void audio_engine_set_dither(bool enabled) {
     uint32_t save = save_and_disable_interrupts();
     g_user_dither_pref = enabled;
     /* 2nd-Order-Noise-Shaper erzwingt TPDF-Dither vor dem Quantisierer (keine Idle Tones) */
-    g_cfg.dither_enabled = (g_cfg.shaper_order >= DSPMAX_SHAPER_2ND) ? true : g_user_dither_pref;
+    g_cfg.dither_enabled = (g_cfg.shaper_order == DSPMAX_SHAPER_2ND) ? true : g_user_dither_pref;
     restore_interrupts(save);
 }
 
 void audio_engine_set_shaper_order(uint8_t order) {
-    if (order <= DSPMAX_SHAPER_2ND) {
+    if (order <= DSPMAX_SHAPER_AUTO) {
         uint32_t save = save_and_disable_interrupts();
         g_cfg.shaper_order   = order;
         /* Bei 2nd-Order TPDF erzwingen; beim Zurueckschalten Nutzer-Praeferenz wiederherstellen */
-        g_cfg.dither_enabled = (order >= DSPMAX_SHAPER_2ND) ? true : g_user_dither_pref;
+        g_cfg.dither_enabled = (order == DSPMAX_SHAPER_2ND) ? true : g_user_dither_pref;
         dspmax_channel_reset_shaper(&g_ch_left);
         g_reset_right = true;
         restore_interrupts(save);
@@ -1427,6 +1441,10 @@ bool audio_engine_poll_control(void) {
 void audio_engine_set_mute(bool muted) {
     g_muted = muted;
     if (muted) {
+        uint32_t save = save_and_disable_interrupts();
+        dspmax_channel_reset_shaper(&g_ch_left);
+        g_reset_right = true;
+        restore_interrupts(save);
         relay_drop(); /* Mute sofort; Freigabe erst verzoegert ueber den Supervisor */
     }
 }
@@ -1505,7 +1523,7 @@ void audio_engine_poll_supervisor(void) {
     g_sup_fs_seen = is_i2s ? det_fs : 0u;
 
     /* 3. Relais: Freigabe erst nach RELAY_RELEASE_DELAY_MS stabilem Signal, Abfall sofort */
-    const bool sig_ok = !g_flash_busy && !g_muted && (siggen_on || (is_i2s && locked));
+    const bool sig_ok = !g_rate_blocked && !g_flash_busy && !g_muted && (siggen_on || (is_i2s && locked));
     if (!sig_ok) {
         if (g_relay_on && !g_muted && !g_flash_busy) {
             g_auto_muted = true;

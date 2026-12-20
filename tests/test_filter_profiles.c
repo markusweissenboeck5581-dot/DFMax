@@ -32,6 +32,8 @@ int main(void) {
     assert(cmd.id == UART_CMD_SET_OSR && cmd.arg.osr == 1);
 
     /* New Source / Target CLI grammar */
+    parse_line("shaper auto", &cmd);
+    assert(cmd.id == UART_CMD_SET_SHAPER && cmd.arg.shaper == DSPMAX_SHAPER_AUTO);
     parse_line("source siggen", &cmd);
     assert(cmd.id == UART_CMD_SET_INPUT && cmd.arg.input_src == DSPMAX_INPUT_SIGGEN);
     parse_line("target tda1541a", &cmd);

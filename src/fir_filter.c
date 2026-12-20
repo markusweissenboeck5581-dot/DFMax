@@ -502,12 +502,23 @@ int32_t __not_in_flash_func(dspmax_quantize_dither)(dspmax_channel_state_t *ch,
                                                     bool enable_dither,
                                                     uint8_t shaper_order,
                                                     uint8_t osr_factor) {
+    const uint32_t magnitude = sample_q29 < 0 ? 0u - (uint32_t)sample_q29 : (uint32_t)sample_q29;
+    if (magnitude > ch->peak_abs_q29) ch->peak_abs_q29 = magnitude;
     if (target_bits < 14u) target_bits = 14u;
     if (target_bits > 24u) target_bits = 24u;
 
     /* Sicherheits-Bypass: Bei 1x NOS wuerde Noise-Shaping Rauschen direkt ins
      * Hoerband (12-22 kHz) heben -> automatisch auf reines TPDF zurueckfallen! */
     uint8_t eff_shaper = (osr_factor <= DSPMAX_OSR_1X) ? DSPMAX_SHAPER_OFF : shaper_order;
+
+    if (eff_shaper == DSPMAX_SHAPER_AUTO) {
+        if ((target_bits <= 16u && osr_factor >= 4u) || (target_bits == 18u && osr_factor >= 8u))
+            eff_shaper = DSPMAX_SHAPER_2ND;
+        else if (target_bits <= 18u || (target_bits == 20u && osr_factor >= 4u))
+            eff_shaper = DSPMAX_SHAPER_1ST;
+        else
+            eff_shaper = DSPMAX_SHAPER_OFF;
+    }
 
     /* Pflicht-Invariante gegen Idle Tones / Grenzzyklen:
      * Im 2.-Ordnung-Error-Feedback-Pfad bleibt TPDF-Dither (+/-1 LSB dreieckig)

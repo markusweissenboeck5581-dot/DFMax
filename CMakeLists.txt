@@ -23,6 +23,12 @@ endif()
 # ====================================================================================
 set(PICO_BOARD pico2 CACHE STRING "Board type")
 
+set(DFMAX_HEADROOM_DB "-4" CACHE STRING "Oversampling headroom in dB (-24 to 0)")
+if(NOT DFMAX_HEADROOM_DB MATCHES "^-?[0-9]+([.][0-9]+)?$" OR
+   DFMAX_HEADROOM_DB LESS -24 OR DFMAX_HEADROOM_DB GREATER 0)
+    message(FATAL_ERROR "DFMAX_HEADROOM_DB must be between -24 and 0")
+endif()
+option(DFMAX_MUTED_BENCH "Internal DSP workload with relay held off, no UI" OFF)
 option(DSPMAX_ENABLE_PERF_DIAG "Enable detailed RT-01 real-time cycle profiling" ON)
 
 include(pico_sdk_import.cmake)
@@ -83,6 +89,8 @@ target_compile_definitions(DFMax PRIVATE
         PICO_FLASH_SPI_CLKDIV=${DSPMAX_QMI_DIV}
         PICO_DOUBLE_IN_RAM=1
         PICO_FLOAT_IN_RAM=1
+        DSPMAX_ISO_HEADROOM_DB=${DFMAX_HEADROOM_DB}
+        DFMAX_MUTED_BENCH=$<BOOL:${DFMAX_MUTED_BENCH}>
         DSPMAX_ENABLE_PERF_DIAG=$<BOOL:${DSPMAX_ENABLE_PERF_DIAG}>
         PICO_DEFAULT_UART_TX_PIN=16
         PICO_DEFAULT_UART_RX_PIN=17
