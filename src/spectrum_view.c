@@ -18,7 +18,16 @@ void spectrum_draw(ssd1309_t *d, const spectrum_levels_t *s, const char *volume)
         for (unsigned x = 8; x < 84; x += 19)
             ssd1309_set_pixel(d, x, y+5, true);
     }
-    ssd1309_draw_str(d, 92, 1, "FFT", false);
+    const char *limit = "FFT";
+    switch (s->nyquist_hz) {
+        case 22050: limit = "22.05k"; break;
+        case 24000: limit = "24k"; break;
+        case 44100: limit = "44.1k"; break;
+        case 48000: limit = "48k"; break;
+        case 88200: limit = "88.2k"; break;
+        case 96000: limit = "96k"; break;
+    }
+    ssd1309_draw_str(d, 92, 1, limit, false);
     ssd1309_draw_str(d, 92, 9, volume, false);
     for (unsigned i = 0; i < SPECTRUM_BANDS; ++i) {
         unsigned x = 4*i;
@@ -27,7 +36,11 @@ void spectrum_draw(ssd1309_t *d, const spectrum_levels_t *s, const char *volume)
         if (height) ssd1309_fill_rect(d, x, 54-height, 3, height, true);
         if (peak) ssd1309_draw_hline(d, x, 54-peak, 3, true);
     }
-    ssd1309_draw_str(d, 7, 55, "100", false);
-    ssd1309_draw_str(d, 66, 55, "1k", false);
-    ssd1309_draw_str(d, 106, 55, "10k", false);
+    if (s->tick_band[2]) {
+        static const char *const labels[] = {"100", "1k", "10k"};
+        for (unsigned i = 0; i < 3; ++i) {
+            int x = 4*s->tick_band[i] + 1 - (i == 1 ? 6 : 9);
+            ssd1309_draw_str(d, x < 0 ? 0 : (x > 110 ? 110 : x), 55, labels[i], false);
+        }
+    }
 }

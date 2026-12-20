@@ -38,15 +38,20 @@ static uart_parser_t    *g_uart           = NULL;
 static bool              g_ui_initialized = false;
 
 static menu_state_t      g_state             = MENU_STATE_IDLE;
-static menu_state_t      g_fs_return_state   = MENU_STATE_SRC_I2S;
+/* The same submenu can have multiple callers. Store the actual path. */
+typedef struct {
+    menu_state_t state;
+    uint8_t cursor, scroll;
+} menu_location_t;
+static menu_location_t g_parents[8];
+static unsigned g_depth;
+static bool g_editing;
 static uint8_t           g_cursor            = 0u;
 static uint8_t           g_scroll            = 0u;
 static uint8_t           g_pinout_page       = 0u;
 static uint8_t           g_selected_vendor   = 0u;
-static bool              g_vol_edit_mode     = false;
 static bool              g_vol_dim_active    = false;
 static uint8_t           g_vol_dim_prev_step = DSPMAX_VOL_DEFAULT_STEP;
-static uint8_t           g_siggen_edit_mode  = 0u; /* 0 = nav, 1 = freq, 2 = level */
 static siggen_wave_t     g_siggen_last_wave  = SIGGEN_WAVE_SINE;
 static bool              g_oled_dirty        = true;
 static bool              g_diag_enabled      = false;
@@ -282,12 +287,12 @@ static const char *menu_title(menu_state_t s) {
 static uint8_t menu_item_count(menu_state_t s) {
     dspmax_runtime_config_t cfg;
     switch (s) {
-        case MENU_STATE_MAIN:          return 6u;  /* Source, Target, DSP, System, Visualizer, Close */
+        case MENU_STATE_MAIN:          return 7u;  /* Source, Target, DSP, System, FFT, Generator, Close */
         case MENU_STATE_SOURCE:        return 4u;  /* I2S, S/PDIF, SigGen, Back */
-        case MENU_STATE_SRC_I2S:       return 6u;  /* Activate, Auto-Fs, Fs, FIFO, Lock info, Back */
-        case MENU_STATE_SAMPLERATE:    return 8u;  /* 6 rates + Auto-Fs + Back */
+        case MENU_STATE_SRC_I2S:       return 5u;  /* Activate, Auto-Fs, rate, FIFO, Back */
+        case MENU_STATE_SAMPLERATE:    return 7u;  /* Six manual rates + Back */
         case MENU_STATE_SIGGEN:        return 8u;  /* State, Wave, Freq, Level, Ch, Fs, Presets, Back */
-        case MENU_STATE_SIGGEN_WAVE:   return 9u;  /* OFF + 7 waves + Back */
+        case MENU_STATE_SIGGEN_WAVE:   return 8u;  /* 7 waves + Back. State controls output. */
         case MENU_STATE_SIGGEN_PARAMS: return 14u; /* 13 presets + Back */
         case MENU_STATE_TARGET:        return 4u;  /* Select DAC, Options, Pinout, Back */
         case MENU_STATE_TARGET_VENDOR: return (uint8_t)(DAC_VENDOR_COUNT + 1u);
@@ -309,7 +314,7 @@ static uint8_t menu_item_count(menu_state_t s) {
         case MENU_STATE_DISPLAY:       return OLED_VISUALIZER + 1u; /* Saver settings and Back */
         case MENU_STATE_SYSTEM:        return 8u;
         case MENU_STATE_CLOCKING:      return 8u;  /* Src, Mode, BW, FIFO, MCLK, Auto-Fs, Rescan, Back */
-        case MENU_STATE_DEM:           return 9u;  /* OFF, 1/8..3x, Spread, Back */
+        case MENU_STATE_DEM:           return 3u;  /* Mode, Spread, Back */
         default:                       return 0u;
     }
 }
@@ -335,6 +340,7 @@ static void format_item_label(menu_state_t s, uint8_t idx, char *buf, size_t len
                 " Source", " Target (DAC)", " DSP & Audio", " System"
             };
             if (idx == 4u) oled_label(&g_display, OLED_VISUALIZER, buf, len);
+            else if (idx == 5u) snprintf(buf, len, " Signal Generator");
             else snprintf(buf, len, "%s", k_main[idx]);
             break;
         }
@@ -345,36 +351,32 @@ static void format_item_label(menu_state_t s, uint8_t idx, char *buf, size_t len
             break;
         }
         case MENU_STATE_SRC_I2S: {
-            if (idx == 0u) snprintf(buf, len, "%cUse I2S Slave", cfg.input_source == DSPMAX_INPUT_I2S_SLAVE ? '*' : ' ');
+            if (idx == 0u) snprintf(buf, len, "%cUse I2S (%s)", cfg.input_source == DSPMAX_INPUT_I2S_SLAVE ? '*' : ' ', st.rx_locked ? "Lock" : "Wait");
             else if (idx == 1u) snprintf(buf, len, " Auto-Fs: %s", cfg.auto_fs ? "ON" : "OFF");
             else if (idx == 2u) snprintf(buf, len, " Rate: %.1fk", (double)cfg.sample_rate_hz / 1000.0);
-            else if (idx == 3u) snprintf(buf, len, " FIFO: %u fr", (unsigned)cfg.fifo_target_frames);
-            else snprintf(buf, len, " Lock:%s %lu", st.rx_locked ? "YES" : "NO", (unsigned long)st.detected_fs_hz);
+            else snprintf(buf, len, " FIFO: %u fr", (unsigned)cfg.fifo_target_frames);
             break;
         }
         case MENU_STATE_SAMPLERATE: {
-            if (idx < 6u) {
-                const uint32_t fs = k_sample_rates[idx];
-                snprintf(buf, len, "%c%.1f kHz", (cfg.sample_rate_hz == fs) ? '*' : ' ', (double)fs / 1000.0);
-            } else {
-                snprintf(buf, len, "%cAuto-Fs (%s)", cfg.auto_fs ? '*' : ' ', cfg.auto_fs ? "ON" : "OFF");
-            }
+            const uint32_t fs = k_sample_rates[idx];
+            snprintf(buf, len, "%c%.1f kHz", (cfg.sample_rate_hz == fs) ? '*' : ' ', (double)fs / 1000.0);
             break;
         }
         case MENU_STATE_SIGGEN: {
             const bool on = (cfg.input_source == DSPMAX_INPUT_SIGGEN && sg.wave != SIGGEN_WAVE_OFF);
             if (idx == 0u)      snprintf(buf, len, " State: %s", on ? "ON" : "OFF");
-            else if (idx == 1u) snprintf(buf, len, " Wave: %s", siggen_wave_short(sg.wave));
-            else if (idx == 2u) snprintf(buf, len, "%cFreq: %.0fHz", g_siggen_edit_mode == 1u ? '>' : ' ', (double)sg.freq_hz);
-            else if (idx == 3u) snprintf(buf, len, "%cLvl: %.0fdB", g_siggen_edit_mode == 2u ? '>' : ' ', (double)sg.level_dbfs);
+            else if (idx == 1u) snprintf(buf, len, " Wave: %s", siggen_wave_short(on ? sg.wave : g_siggen_last_wave));
+            else if (idx == 2u) snprintf(buf, len, " Freq: %.0fHz", (double)sg.freq_hz);
+            else if (idx == 3u) snprintf(buf, len, " Lvl: %.0fdB", (double)sg.level_dbfs);
             else if (idx == 4u) snprintf(buf, len, " Ch: %s", siggen_ch_short(sg.channel));
             else if (idx == 5u) snprintf(buf, len, " Rate: %.1fk", (double)cfg.sample_rate_hz / 1000.0);
             else                snprintf(buf, len, " Presets >");
             break;
         }
         case MENU_STATE_SIGGEN_WAVE: {
-            const siggen_wave_t w = (siggen_wave_t)idx;
-            snprintf(buf, len, "%c%s", (sg.wave == w) ? '*' : ' ', siggen_wave_short(w));
+            const siggen_wave_t w = (siggen_wave_t)(idx+1u);
+            const bool on = cfg.input_source == DSPMAX_INPUT_SIGGEN && sg.wave != SIGGEN_WAVE_OFF;
+            snprintf(buf, len, "%c%s", ((on ? sg.wave : g_siggen_last_wave) == w) ? '*' : ' ', siggen_wave_short(w));
             break;
         }
         case MENU_STATE_SIGGEN_PARAMS:
@@ -429,7 +431,7 @@ static void format_item_label(menu_state_t s, uint8_t idx, char *buf, size_t len
         }
         case MENU_STATE_VOLUME: {
             const uint8_t step = audio_engine_get_volume_step();
-            if (idx == 0u)      snprintf(buf, len, "%cLevel: %3u%%", g_vol_edit_mode ? '>' : ' ', (unsigned)step);
+            if (idx == 0u)      snprintf(buf, len, " Level: %3u%%", (unsigned)step);
             else if (idx == 1u) snprintf(buf, len, " Mute: %s", st.muted ? "ON" : "OFF");
             else if (idx == 2u) snprintf(buf, len, " Dim -20dB: %s", g_vol_dim_active ? "ON" : "OFF");
             else if (idx == 3u) snprintf(buf, len, " Src: %s", cfg.vol_pot_enabled ? "Pot+Enc" : "Enc");
@@ -482,9 +484,8 @@ static void format_item_label(menu_state_t s, uint8_t idx, char *buf, size_t len
             break;
         }
         case MENU_STATE_DEM: {
-            if (idx < 7u) {
-                snprintf(buf, len, "%c%s", (cfg.dem_mode == (dspmax_dem_mode_t)idx) ? '*' : ' ',
-                         dem_short((dspmax_dem_mode_t)idx));
+            if (idx == 0u) {
+                snprintf(buf, len, " Mode: %s", dem_short(cfg.dem_mode));
             } else {
                 snprintf(buf, len, " Spread: %s", dem_spread_short(cfg.dem_spread));
             }
@@ -635,6 +636,7 @@ static bool oled_render_now(void) {
     else {
         draw_header(menu_title(g_state));
         const uint8_t count = menu_item_count(g_state);
+        if (count && g_cursor >= count) { g_cursor = count - 1u; g_editing = false; }
         if (g_cursor < g_scroll) g_scroll = g_cursor;
         if (g_cursor >= g_scroll + OLED_VISIBLE_ROWS) g_scroll = (uint8_t)(g_cursor - OLED_VISIBLE_ROWS + 1u);
         for (uint8_t r = 0u; r < OLED_VISIBLE_ROWS; ++r) {
@@ -644,6 +646,7 @@ static bool oled_render_now(void) {
             format_item_label(g_state, idx, line, sizeof(line));
             const int y = (int)(OLED_ROW_START_Y + r * OLED_ROW_PITCH_Y);
             if (idx == g_cursor) {
+                if (g_editing) line[0] = '>';
                 ssd1309_fill_rect(g_oled, 0, y - 1, 128, 10, true);
                 ssd1309_draw_str(g_oled, 1, y, line, true);
             } else {
@@ -828,52 +831,81 @@ static void print_uart_menu(menu_state_t s) {
     }
 }
 
+static uint8_t current_choice(menu_state_t next) {
+    dspmax_runtime_config_t cfg;
+    audio_engine_get_config(&cfg);
+    switch (next) {
+        case MENU_STATE_SAMPLERATE:
+            for (unsigned i = 0; i < 6; ++i)
+                if (k_sample_rates[i] == cfg.sample_rate_hz) return i;
+            break;
+        case MENU_STATE_FILTER:
+            for (unsigned i = 0; i < FILTER_PROFILE_COUNT; ++i)
+                if (filter_profiles[i].id == cfg.filter_mode) return i;
+            break;
+        case MENU_STATE_OSR: {
+            uint8_t osrs[4];
+            unsigned n = build_valid_osrs(&cfg, osrs);
+            for (unsigned i = 0; i < n; ++i)
+                if (osrs[i] == cfg.osr_factor) return i;
+            break;
+        }
+        case MENU_STATE_SIGGEN_WAVE: {
+            siggen_config_t sg;
+            audio_engine_get_siggen_config(&sg);
+            const bool on = cfg.input_source == DSPMAX_INPUT_SIGGEN && sg.wave != SIGGEN_WAVE_OFF;
+            return (on ? sg.wave : g_siggen_last_wave) - 1u;
+        }
+
+        default: break;
+    }
+    return 0;
+}
+
+static void menu_show(menu_location_t loc, bool echo) {
+    g_state = loc.state;
+    g_cursor = loc.cursor;
+    g_scroll = loc.scroll;
+    g_editing = false;
+    g_oled_dirty = true;
+    if (echo && g_state != MENU_STATE_IDLE) print_uart_menu(g_state);
+}
+
 static void menu_transition(menu_state_t next, bool echo) {
-    g_state            = next;
-    g_cursor           = 0u;
-    g_scroll           = 0u;
-    g_vol_edit_mode    = false;
-    g_siggen_edit_mode = 0u;
+    if (next == MENU_STATE_IDLE || next == MENU_STATE_MAIN) g_depth = 0;
+    else {
+        if (g_depth >= sizeof(g_parents)/sizeof(g_parents[0])) return;
+        g_parents[g_depth++] = (menu_location_t){g_state, g_cursor, g_scroll};
+    }
     if (next == MENU_STATE_EVENTS) event_log_clear_alert();
     if (next == MENU_STATE_PINOUT) g_pinout_page = 0u;
-    g_oled_dirty = true;
-    if (echo && next != MENU_STATE_IDLE) print_uart_menu(next);
+    menu_show((menu_location_t){next, current_choice(next), 0}, echo);
 }
 
 static void menu_go_back(bool echo) {
-    switch (g_state) {
-        case MENU_STATE_MAIN:          menu_transition(MENU_STATE_IDLE, echo); break;
-        case MENU_STATE_SOURCE:
-        case MENU_STATE_TARGET:
-        case MENU_STATE_DSP:
-        case MENU_STATE_SYSTEM:        menu_transition(MENU_STATE_MAIN, echo); break;
-        case MENU_STATE_SRC_I2S:
-        case MENU_STATE_SIGGEN:        menu_transition(MENU_STATE_SOURCE, echo); break;
-        case MENU_STATE_SAMPLERATE:    menu_transition(g_fs_return_state, echo); break;
-        case MENU_STATE_SIGGEN_WAVE:
-        case MENU_STATE_SIGGEN_PARAMS: menu_transition(MENU_STATE_SIGGEN, echo); break;
-        case MENU_STATE_TARGET_VENDOR:
-        case MENU_STATE_TARGET_OPTS:
-        case MENU_STATE_TARGET_PINOUT: menu_transition(MENU_STATE_TARGET, echo); break;
-        case MENU_STATE_TARGET_CHIP:   menu_transition(MENU_STATE_TARGET_VENDOR, echo); break;
-        case MENU_STATE_DEM:           menu_transition(MENU_STATE_TARGET_OPTS, echo); break;
-        case MENU_STATE_VOLUME:
-        case MENU_STATE_FILTER:
-        case MENU_STATE_OSR:
-        case MENU_STATE_QUANT:         menu_transition(MENU_STATE_DSP, echo); break;
-        case MENU_STATE_DISPLAY:
-        case MENU_STATE_STATUS:
-        case MENU_STATE_CLOCKING:
-        case MENU_STATE_PINOUT:
-        case MENU_STATE_EVENTS:        menu_transition(MENU_STATE_SYSTEM, echo); break;
-        default:                       menu_transition(MENU_STATE_IDLE, echo); break;
-    }
+    if (g_depth) menu_show(g_parents[--g_depth], echo);
+    else menu_transition(MENU_STATE_IDLE, echo);
 }
 
-static void cycle_target_if(const dspmax_runtime_config_t *cfg) {
+static unsigned step_index(unsigned value, unsigned count, int dir) {
+    return (value + (dir < 0 ? count-1u : 1u)) % count;
+}
+
+static uint16_t step_value(uint16_t value, const uint16_t *choices, unsigned n, int dir) {
+    for (unsigned i = 0; i < n; ++i)
+        if (value == choices[i]) return choices[step_index(i,n,dir)];
+    return choices[0];
+}
+
+static void adjust_fifo(const dspmax_runtime_config_t *cfg, int dir) {
+    static const uint16_t frames[] = {64,128,256,1024,2048};
+    (void)audio_engine_set_fifo_target(step_value(cfg->fifo_target_frames, frames, 5, dir));
+}
+
+static void cycle_target_if(const dspmax_runtime_config_t *cfg, int dir) {
     const dac_target_desc_t *d = dac_target_find(cfg->target_dac_id);
     for (uint8_t k = 1u; k <= 6u; ++k) {
-        const uint8_t next = (uint8_t)((cfg->target_bus_fmt + k) % 6u);
+        const uint8_t next = (uint8_t)((cfg->target_bus_fmt + (dir < 0 ? 6u-k : k)) % 6u);
         if (dac_is_interface_allowed(d, next)) {
             const uint32_t adj = audio_engine_set_target_bus(next);
             printf("OK: Interface = %s\n", dac_bus_short(next));
@@ -883,10 +915,10 @@ static void cycle_target_if(const dspmax_runtime_config_t *cfg) {
     }
 }
 
-static void cycle_target_top(const dspmax_runtime_config_t *cfg) {
+static void cycle_target_top(const dspmax_runtime_config_t *cfg, int dir) {
     const dac_target_desc_t *d = dac_target_find(cfg->target_dac_id);
     for (uint8_t k = 1u; k <= 5u; ++k) {
-        const uint8_t next = (uint8_t)((cfg->target_topology + k) % 5u);
+        const uint8_t next = (uint8_t)((cfg->target_topology + (dir < 0 ? 5u-k : k)) % 5u);
         if (dac_is_topology_allowed(d, cfg->target_bus_fmt, next)) {
             const uint32_t adj = audio_engine_set_target_topology(next);
             printf("OK: Mode = %s\n", dac_top_short(next));
@@ -896,9 +928,37 @@ static void cycle_target_top(const dspmax_runtime_config_t *cfg) {
     }
 }
 
-static void menu_activate_item(uint8_t idx, bool echo) {
-    const uint8_t last = (uint8_t)(menu_item_count(g_state) - 1u);
-    if (idx == last) { menu_go_back(echo); return; }
+/* Dedicated choice lists apply on rotation. Commands, presets and DAC
+ * selection still require an explicit press, never just navigation. */
+static bool live_choice(menu_state_t state) {
+    return state == MENU_STATE_FILTER || state == MENU_STATE_OSR ||
+           state == MENU_STATE_SIGGEN_WAVE || state == MENU_STATE_SAMPLERATE;
+}
+
+static bool editable(const dspmax_runtime_config_t *cfg, uint8_t idx) {
+    const dac_target_desc_t *d = dac_target_find(cfg->target_dac_id);
+    switch (g_state) {
+        case MENU_STATE_SRC_I2S: return idx == 1 || idx == 3;
+        case MENU_STATE_SIGGEN: return idx >= 2 && idx <= 4;
+        case MENU_STATE_VOLUME: return idx == 0 || idx >= 3;
+        case MENU_STATE_DISPLAY: return true;
+        case MENU_STATE_QUANT: return idx < 3 && !(idx == 1 && cfg->shaper_order == DSPMAX_SHAPER_2ND);
+        case MENU_STATE_CLOCKING: return idx < 6 && !(idx == 4 && (d->cap_flags & DAC_CAP_MCLK_REQ));
+        case MENU_STATE_DEM: return true;
+        case MENU_STATE_TARGET_OPTS: {
+            uint8_t opts[8];
+            return idx < build_target_opts(cfg, opts, 8) && opts[idx] != TOPT_DEM &&
+                   !(opts[idx] == TOPT_MCLK && (d->cap_flags & DAC_CAP_MCLK_REQ));
+        }
+        default: return false;
+    }
+}
+
+static void menu_activate_item(uint8_t idx, bool echo, int dir) {
+    const uint8_t count = menu_item_count(g_state);
+    if (idx >= count) return;
+    if (idx == count-1u) { if (!dir) menu_go_back(echo); return; }
+    g_cursor = idx;
 
     dspmax_runtime_config_t cfg;
     audio_engine_status_t   st;
@@ -907,12 +967,23 @@ static void menu_activate_item(uint8_t idx, bool echo) {
     audio_engine_get_status(&st);
     audio_engine_get_siggen_config(&sg);
 
+    if (!echo && !dir && editable(&cfg, idx)) {
+        g_editing = true;
+        g_oled_dirty = true;
+        return;
+    }
+    if (dir && !live_choice(g_state) && !editable(&cfg, idx)) {
+        g_editing = false;
+        return;
+    }
+    if (echo) g_editing = false;
     switch (g_state) {
         case MENU_STATE_MAIN:
             if (idx == 0u)      menu_transition(MENU_STATE_SOURCE, echo);
             else if (idx == 1u) menu_transition(MENU_STATE_TARGET, echo);
             else if (idx == 2u) menu_transition(MENU_STATE_DSP, echo);
             else if (idx == 3u) menu_transition(MENU_STATE_SYSTEM, echo);
+            else if (idx == 5u) menu_transition(MENU_STATE_SIGGEN, echo);
             else {
                 oled_cycle(&g_display, OLED_VISUALIZER);
                 if (echo) printf("Visualizer: %s\n", g_display.choice[OLED_VISUALIZER] ? "FFT" : "Off");
@@ -929,41 +1000,48 @@ static void menu_activate_item(uint8_t idx, bool echo) {
         case MENU_STATE_SRC_I2S:
             if (idx == 0u)      { audio_engine_set_input(DSPMAX_INPUT_I2S_SLAVE); printf("OK: Source = I2S Slave\n"); }
             else if (idx == 1u) { audio_engine_set_auto_fs(!cfg.auto_fs); }
-            else if (idx == 2u) { g_fs_return_state = MENU_STATE_SRC_I2S; menu_transition(MENU_STATE_SAMPLERATE, echo); return; }
+            else if (idx == 2u) { menu_transition(MENU_STATE_SAMPLERATE, echo); return; }
             else if (idx == 3u) {
-                static const uint16_t k_f[5] = { 64u, 128u, 256u, 1024u, 2048u };
-                uint16_t next = 64u;
-                for (uint32_t i = 0u; i < 5u; ++i) if (k_f[i] == cfg.fifo_target_frames) { next = k_f[(i + 1u) % 5u]; break; }
-                (void)audio_engine_set_fifo_target(next);
+                adjust_fifo(&cfg, dir);
             }
             g_oled_dirty = true;
             break;
 
         case MENU_STATE_SAMPLERATE:
-            if (idx < 6u) audio_engine_set_sample_rate(k_sample_rates[idx]);
-            else          audio_engine_set_auto_fs(!cfg.auto_fs);
+            if (cfg.input_source == DSPMAX_INPUT_I2S_SLAVE && cfg.auto_fs)
+                audio_engine_set_auto_fs(false);
+            if (cfg.sample_rate_hz != k_sample_rates[idx])
+                audio_engine_set_sample_rate(k_sample_rates[idx]);
             g_oled_dirty = true;
             break;
 
         case MENU_STATE_SIGGEN:
             if (idx == 0u) {
                 const bool on = (cfg.input_source == DSPMAX_INPUT_SIGGEN && sg.wave != SIGGEN_WAVE_OFF);
+                if (on) g_siggen_last_wave = sg.wave;
                 audio_engine_set_siggen_wave(on ? SIGGEN_WAVE_OFF : g_siggen_last_wave);
             } else if (idx == 1u) {
                 menu_transition(MENU_STATE_SIGGEN_WAVE, echo);
                 return;
-            } else if (idx == 2u) g_siggen_edit_mode = 1u;
-            else if (idx == 3u)   g_siggen_edit_mode = 2u;
-            else if (idx == 4u)   audio_engine_set_siggen_channel((siggen_channel_t)(((uint8_t)sg.channel + 1u) % 4u));
-            else if (idx == 5u)   { g_fs_return_state = MENU_STATE_SIGGEN; menu_transition(MENU_STATE_SAMPLERATE, echo); return; }
+            } else if (idx == 2u || idx == 3u) {
+                if (!dir) { g_editing = true; break; }
+                if (idx == 2u) {
+                    const float f = sg.freq_hz;
+                    const float ref = dir < 0 ? f - 1.0f : f;
+                    const float step = ref < 100 ? 10 : ref < 1000 ? 50 : ref < 10000 ? 250 : 500;
+                    audio_engine_set_siggen_freq(f + dir*step);
+                } else audio_engine_set_siggen_level_db(sg.level_dbfs + dir);
+            } else if (idx == 4u) audio_engine_set_siggen_channel((siggen_channel_t)step_index(sg.channel,4,dir));
+            else if (idx == 5u)   { menu_transition(MENU_STATE_SAMPLERATE, echo); return; }
             else                  { menu_transition(MENU_STATE_SIGGEN_PARAMS, echo); return; }
             g_oled_dirty = true;
             break;
 
         case MENU_STATE_SIGGEN_WAVE:
-            if (idx > 0u) g_siggen_last_wave = (siggen_wave_t)idx;
-            audio_engine_set_siggen_wave((siggen_wave_t)idx);
-            menu_go_back(echo);
+            g_siggen_last_wave = (siggen_wave_t)(idx + 1u);
+            if (cfg.input_source == DSPMAX_INPUT_SIGGEN && sg.wave != SIGGEN_WAVE_OFF)
+                audio_engine_set_siggen_wave(g_siggen_last_wave);
+            g_oled_dirty = true;
             break;
 
         case MENU_STATE_SIGGEN_PARAMS:
@@ -999,8 +1077,8 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             const uint8_t n = build_target_opts(&cfg, opts, 8u);
             if (idx >= n) break;
             switch ((target_opt_id_t)opts[idx]) {
-                case TOPT_IF:    cycle_target_if(&cfg); break;
-                case TOPT_TOP:   cycle_target_top(&cfg); break;
+                case TOPT_IF:    cycle_target_if(&cfg, dir); break;
+                case TOPT_TOP:   cycle_target_top(&cfg, dir); break;
                 case TOPT_BCK:   (void)audio_engine_set_target_flags(cfg.target_flags ^ TARGET_FLAG_B32); break;
                 case TOPT_OC8X:  (void)audio_engine_set_target_flags(cfg.target_flags ^ TARGET_FLAG_OC8X); break;
                 case TOPT_DEM:   menu_transition(MENU_STATE_DEM, echo); return;
@@ -1020,7 +1098,13 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             break;
 
         case MENU_STATE_VOLUME:
-            if (idx == 0u) g_vol_edit_mode = true;
+            if (idx == 0u) {
+                if (!dir) g_editing = true;
+                else {
+                    g_vol_dim_active = false;
+                    audio_engine_adjust_volume(dir);
+                }
+            }
             else if (idx == 1u) audio_engine_set_mute(!st.muted);
             else if (idx == 2u) {
                 if (g_vol_dim_active) {
@@ -1036,13 +1120,14 @@ static void menu_activate_item(uint8_t idx, bool echo) {
                 audio_engine_set_vol_pot_enabled(next);
                 if (g_vol_pot) volume_pot_set_enabled(g_vol_pot, next);
             } else if (idx == 4u) {
-                audio_engine_set_vol_curve((dspmax_vol_curve_t)(((uint8_t)cfg.vol_curve + 1u) % 3u));
+                audio_engine_set_vol_curve((dspmax_vol_curve_t)(step_index(cfg.vol_curve, 3, dir)));
             } else if (idx == 5u) {
-                const dspmax_pot_flt_t next = (dspmax_pot_flt_t)(((uint8_t)cfg.vol_pot_filter + 1u) % 3u);
+                const dspmax_pot_flt_t next = (dspmax_pot_flt_t)(step_index(cfg.vol_pot_filter, 3, dir));
                 audio_engine_set_vol_pot_filter(next);
                 if (g_vol_pot) volume_pot_set_filter_mode(g_vol_pot, (uint8_t)next);
             } else {
-                const uint8_t next = (cfg.vol_ramp_ms == 12u) ? 25u : (cfg.vol_ramp_ms == 25u) ? 50u : 12u;
+                static const uint16_t ramps[] = {12,25,50};
+                const uint8_t next = step_value(cfg.vol_ramp_ms, ramps, 3, dir);
                 (void)audio_engine_set_vol_ramp_ms(next);
             }
             g_oled_dirty = true;
@@ -1057,7 +1142,7 @@ static void menu_activate_item(uint8_t idx, bool echo) {
         case MENU_STATE_OSR: {
             uint8_t osrs[4];
             build_valid_osrs(&cfg, osrs);
-            if (audio_engine_set_osr(osrs[idx])) {
+            if (osrs[idx] != cfg.osr_factor && audio_engine_set_osr(osrs[idx])) {
                 printf("OK: OSR = %ux\n", (unsigned)osrs[idx]);
             }
             g_oled_dirty = true;
@@ -1070,13 +1155,13 @@ static void menu_activate_item(uint8_t idx, bool echo) {
                 const uint8_t n = build_valid_bits(&cfg, bits);
                 uint8_t next = bits[0];
                 for (uint8_t i = 0u; i < n; ++i) {
-                    if (bits[i] == cfg.output_bits) { next = bits[(i + 1u) % n]; break; }
+                    if (bits[i] == cfg.output_bits) { next = bits[step_index(i,n,dir > 0 ? -1 : 1)]; break; }
                 }
                 (void)audio_engine_set_output_bits(next);
             } else if (idx == 1u) {
                 audio_engine_set_dither(!cfg.dither_enabled);
             } else if (idx == 2u) {
-                audio_engine_set_shaper_order((uint8_t)((cfg.shaper_order + 1u) % 4u));
+                audio_engine_set_shaper_order((uint8_t)(step_index(cfg.shaper_order, 4, dir)));
             } else {
                 audio_engine_set_mute(!st.muted);
             }
@@ -1084,7 +1169,7 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             break;
 
         case MENU_STATE_DISPLAY:
-            oled_cycle(&g_display, idx);
+            oled_step(&g_display, idx, dir);
             g_oled_dirty = true;
             break;
 
@@ -1099,14 +1184,11 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             break;
 
         case MENU_STATE_CLOCKING:
-            if (idx == 0u)      audio_engine_set_clk_source((dspmax_clk_source_t)(((uint8_t)cfg.clk_source + 1u) % 3u));
+            if (idx == 0u)      audio_engine_set_clk_source((dspmax_clk_source_t)(step_index(cfg.clk_source, 3, dir)));
             else if (idx == 1u) audio_engine_set_clk_mode((cfg.clk_mode == DSPMAX_CLK_SYNC_SLAVE) ? DSPMAX_CLK_ASYNC_VCXO : DSPMAX_CLK_SYNC_SLAVE);
-            else if (idx == 2u) audio_engine_set_vcxo_bw((dspmax_vcxo_bw_t)(((uint8_t)cfg.vcxo_bw + 1u) % 3u));
+            else if (idx == 2u) audio_engine_set_vcxo_bw((dspmax_vcxo_bw_t)(step_index(cfg.vcxo_bw, 3, dir)));
             else if (idx == 3u) {
-                static const uint16_t k_f[5] = { 64u, 128u, 256u, 1024u, 2048u };
-                uint16_t next = 64u;
-                for (uint32_t i = 0u; i < 5u; ++i) if (k_f[i] == cfg.fifo_target_frames) { next = k_f[(i + 1u) % 5u]; break; }
-                (void)audio_engine_set_fifo_target(next);
+                adjust_fifo(&cfg, dir);
             } else if (idx == 4u) audio_engine_set_mclk_out(!cfg.mclk_out_enabled);
             else if (idx == 5u)   audio_engine_set_auto_fs(!cfg.auto_fs);
             else                  (void)audio_engine_rescan_tcxo();
@@ -1114,8 +1196,8 @@ static void menu_activate_item(uint8_t idx, bool echo) {
             break;
 
         case MENU_STATE_DEM:
-            if (idx < 7u) audio_engine_set_dem_mode((dspmax_dem_mode_t)idx);
-            else          audio_engine_set_dem_spread((dspmax_dem_spread_t)(((uint8_t)cfg.dem_spread + 1u) % 3u));
+            if (idx == 0u) audio_engine_set_dem_mode((dspmax_dem_mode_t)step_index(cfg.dem_mode, 7, dir));
+            else          audio_engine_set_dem_spread((dspmax_dem_spread_t)(step_index(cfg.dem_spread, 3, dir)));
             g_oled_dirty = true;
             break;
 
@@ -1169,37 +1251,25 @@ static void handle_encoder_event(rotary_event_t ev) {
         if (ev == ENC_EVENT_PRESS_SHORT || ev == ENC_EVENT_PRESS_LONG) menu_go_back(false);
         return;
     }
-    if (g_state == MENU_STATE_VOLUME && g_vol_edit_mode) {
-        if (ev == ENC_EVENT_CW)       { g_vol_dim_active = false; audio_engine_adjust_volume(1); g_oled_dirty = true; }
-        else if (ev == ENC_EVENT_CCW) { g_vol_dim_active = false; audio_engine_adjust_volume(-1); g_oled_dirty = true; }
-        else if (ev == ENC_EVENT_PRESS_SHORT || ev == ENC_EVENT_PRESS_LONG) { g_vol_edit_mode = false; g_oled_dirty = true; }
-        return;
-    }
-    if (g_state == MENU_STATE_SIGGEN && g_siggen_edit_mode != 0u) {
-        if (ev == ENC_EVENT_CW || ev == ENC_EVENT_CCW) {
-            siggen_config_t sg;
-            audio_engine_get_siggen_config(&sg);
-            const bool cw = (ev == ENC_EVENT_CW);
-            if (g_siggen_edit_mode == 1u) {
-                const float f = sg.freq_hz;
-                const float step = (f < 100.0f) ? 10.0f : (f < 1000.0f) ? 50.0f : (f < 10000.0f) ? 250.0f : 500.0f;
-                audio_engine_set_siggen_freq(f + (cw ? step : -step));
-            } else {
-                audio_engine_set_siggen_level_db(sg.level_dbfs + (cw ? 1.0f : -1.0f));
-            }
-            g_oled_dirty = true;
-        } else if (ev == ENC_EVENT_PRESS_SHORT || ev == ENC_EVENT_PRESS_LONG) {
-            g_siggen_edit_mode = 0u;
-            g_oled_dirty = true;
-        }
-        return;
-    }
-
     const uint8_t count = menu_item_count(g_state);
-    if (ev == ENC_EVENT_CW && count > 0u)       { g_cursor = (uint8_t)((g_cursor + 1u) % count); g_oled_dirty = true; }
-    else if (ev == ENC_EVENT_CCW && count > 0u) { g_cursor = (g_cursor == 0u) ? (uint8_t)(count - 1u) : (uint8_t)(g_cursor - 1u); g_oled_dirty = true; }
-    else if (ev == ENC_EVENT_PRESS_SHORT)       menu_activate_item(g_cursor, false);
-    else if (ev == ENC_EVENT_PRESS_LONG)        menu_go_back(false);
+    if (!count) return;
+    if (g_cursor >= count) { g_cursor = count-1u; g_editing = false; }
+    if (ev == ENC_EVENT_PRESS_LONG) { menu_go_back(false); return; }
+    if (ev == ENC_EVENT_PRESS_SHORT) {
+        if (g_editing) { g_editing = false; g_oled_dirty = true; }
+        else if (live_choice(g_state)) menu_go_back(false);
+        else menu_activate_item(g_cursor, false, 0);
+        return;
+    }
+    if (ev != ENC_EVENT_CW && ev != ENC_EVENT_CCW) return;
+    const int dir = ev == ENC_EVENT_CW ? 1 : -1;
+    if (g_editing) menu_activate_item(g_cursor, false, dir);
+    else {
+        g_cursor = step_index(g_cursor, count, dir);
+        if (g_cursor < count-1u && live_choice(g_state))
+            menu_activate_item(g_cursor, false, dir);
+    }
+    g_oled_dirty = true;
 }
 
 static void handle_uart_cmd(const uart_cmd_t *cmd) {
@@ -1222,10 +1292,9 @@ static void handle_uart_cmd(const uart_cmd_t *cmd) {
         case UART_CMD_FACTORY_RESET: do_factory_reset(); break;
         case UART_CMD_MENU_DIGIT:
             if (g_state == MENU_STATE_IDLE) break;
-            if (g_state == MENU_STATE_STATUS && cmd->arg.digit != 0u) break;
             if (cmd->arg.digit == 0u) menu_go_back(true);
-            else if ((uint8_t)(cmd->arg.digit - 1u) < (uint8_t)(menu_item_count(g_state) - 1u))
-                menu_activate_item((uint8_t)(cmd->arg.digit - 1u), true);
+            else if (cmd->arg.digit < menu_item_count(g_state))
+                menu_activate_item((uint8_t)(cmd->arg.digit - 1u), true, 0);
             break;
         case UART_CMD_SET_INPUT:
             audio_engine_set_input(cmd->arg.input_src);
@@ -1390,6 +1459,8 @@ void ui_menu_init(ssd1309_t *oled, rotary_encoder_t *enc,
     g_vol_pot           = vol_pot;
     g_uart              = uart;
     g_state             = MENU_STATE_IDLE;
+    g_depth = 0;
+    g_editing = false;
     g_cursor            = 0u;
     g_scroll            = 0u;
     g_oled_dirty        = true;

@@ -32,6 +32,10 @@ int main(void) {
     assert(oled_settings_valid(&s));
     for (unsigned i = 0; i < OLED_OPTIONS; ++i) {
         const unsigned start = s.choice[i];
+        oled_step(&s, i, -1);
+        assert(s.choice[i] != start);
+        oled_step(&s, i, 1);
+        assert(s.choice[i] == start);
         unsigned count = 0;
         do {
             char label[32];

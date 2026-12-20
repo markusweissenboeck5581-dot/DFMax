@@ -13,10 +13,12 @@ typedef struct {
     float db[SPECTRUM_BANDS];
     float peak[SPECTRUM_BANDS];
     float rms[2];
+    uint32_t nyquist_hz;
+    uint8_t tick_band[3]; /* 100 Hz, 1 kHz, 10 kHz */
 } spectrum_levels_t;
 
 /* Configure while TX is stopped. Enable and process only from Core 0 foreground. */
-void spectrum_configure(uint32_t output_hz);
+void spectrum_configure(uint32_t input_hz, unsigned osr);
 void spectrum_enable(bool enabled);
 bool spectrum_poll(uint64_t now_us);
 const spectrum_levels_t *spectrum_levels(void);

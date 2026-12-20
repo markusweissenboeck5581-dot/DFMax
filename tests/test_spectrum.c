@@ -54,7 +54,7 @@ static float processed_level(int32_t gain) {
     dspmax_channel_init(&a, 42);
     dspmax_channel_init(&b, 137);
     a.vol_gain_q31 = b.vol_gain_q31 = gain;
-    spectrum_configure(cfg.sample_rate_hz * cfg.osr_factor);
+    spectrum_configure(cfg.sample_rate_hz, cfg.osr_factor);
     for (unsigned i = 0; i < SPECTRUM_N + 64 + 256; i += 4) {
         int32_t l[32], r[32], copy[32];
         for (unsigned j = 0; j < 4; ++j) {
@@ -74,7 +74,7 @@ static float processed_level(int32_t gain) {
 
 int main(void) {
     const spectrum_levels_t *s = spectrum_levels();
-    spectrum_configure(48000);
+    spectrum_configure(48000,1);
     tone(48000, 1000, 0.5, 0.5);
     assert(!spectrum_poll(1));
     spectrum_enable(true);
@@ -89,7 +89,7 @@ int main(void) {
         unsigned fs = rates[i];
         double base = i%2 ? 48000 : 44100;
         double hz = 44*base/SPECTRUM_N;
-        spectrum_configure(fs);
+        spectrum_configure((unsigned)base,fs/(unsigned)base);
         tone(fs,hz,0.5,-0.5);
         /* A full snapshot must survive a delayed foreground reader. */
         tone(fs,5000,0.25,0);
@@ -111,14 +111,40 @@ int main(void) {
         assert(s->peak[band] == SPECTRUM_FLOOR_DB);
         if (fs > 48000) {
             /* Unfiltered decimation would fold this tone into the 1 kHz band. */
-            spectrum_configure(fs);
+            spectrum_configure((unsigned)base,fs/(unsigned)base);
             tone(fs,base-hz,0.9,0.9);
             assert(spectrum_poll(1));
             assert(s->db[maximum(s->db)] < -65);
         }
     }
 
-    spectrum_configure(48000);
+    /* The same 192 kHz DAC rate can represent 48x4, 96x2 or 192x1. */
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned fs = rates[i];
+        for (unsigned osr = 1; fs*osr <= 384000; osr *= 2) {
+            spectrum_configure(fs, osr);
+            assert(s->nyquist_hz == fs/2);
+            tone(fs*osr, (SPECTRUM_N/2-2)*(double)fs/SPECTRUM_N, 0.5, 0.5);
+            assert(spectrum_poll(1));
+            assert(maximum(s->db) == SPECTRUM_BANDS-1);
+            assert(fabsf(s->db[SPECTRUM_BANDS-1]+6.0206f) < 0.05f);
+            assert(s->tick_band[0] < s->tick_band[1] && s->tick_band[1] < s->tick_band[2]);
+            if (osr > 1) {
+                spectrum_configure(fs, osr);
+                tone(fs*osr, 0.625*fs, 0.7, 0.7);
+                assert(spectrum_poll(1));
+                assert(s->db[maximum(s->db)] < -65);
+            }
+        }
+        int32_t nyquist[32];
+        for (unsigned j=0; j<32; ++j) nyquist[j] = j%2 ? -4194304 : 4194304;
+        spectrum_configure(fs, 1);
+        for (unsigned n=0; n<SPECTRUM_N+64; n+=32) spectrum_capture(nyquist,nyquist,32);
+        assert(spectrum_poll(1));
+        assert(fabsf(s->db[SPECTRUM_BANDS-1]+6.0206f) < 0.05f);
+    }
+
+    spectrum_configure(48000,1);
     tone(48000,3750,0,0.25);
     assert(spectrum_poll(1));
     assert(s->rms[0] == -80 && fabsf(s->rms[1]+15.0515f) < 0.01f);
@@ -134,9 +160,9 @@ int main(void) {
     assert(s->db[maximum(s->db)] == -80);
     spectrum_enable(true);
     tone(48000,1000,0.9,0.9);
-    spectrum_configure(384000);
+    spectrum_configure(48000,8);
     assert(!spectrum_poll(9999999));
-    spectrum_configure(0);
+    spectrum_configure(0,1);
     spectrum_capture(NULL,NULL,20000);
     assert(!spectrum_poll(9999999));
     puts("PASS: output FFT, stereo power, anti-alias, ballistics and OLED pages");

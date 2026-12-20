@@ -16,10 +16,10 @@
 
 typedef enum {
     MENU_STATE_IDLE = 0,        /* Audio summary or spectrum */
-    MENU_STATE_MAIN,            /* Source, Target (DAC), DSP & Audio, System, Visualizer */
+    MENU_STATE_MAIN,            /* Source, Target (DAC), DSP & Audio, System, Visualizer, Signal Generator */
     MENU_STATE_SOURCE,          /* I2S Slave / S/PDIF / Signal Generator */
     MENU_STATE_SRC_I2S,         /* I2S settings: Activate, Auto-Fs, Fs, FIFO */
-    MENU_STATE_SAMPLERATE,      /* 44.1 .. 192 kHz + Auto-Fs */
+    MENU_STATE_SAMPLERATE,      /* 44.1 .. 192 kHz, manual selection */
     MENU_STATE_SIGGEN,          /* Signal Generator main */
     MENU_STATE_SIGGEN_WAVE,     /* Signal Generator waveform selector */
     MENU_STATE_SIGGEN_PARAMS,   /* Signal Generator presets */

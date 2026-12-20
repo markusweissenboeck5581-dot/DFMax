@@ -24,6 +24,7 @@ typedef struct {
 void oled_draw_wave(const oled_frame_t *frame, uint8_t fb[1024]);
 
 bool oled_settings_valid(const oled_settings_t *s);
+void oled_step(oled_settings_t *s, unsigned option, int direction);
 void oled_cycle(oled_settings_t *s, unsigned option);
 void oled_label(const oled_settings_t *s, unsigned option, char *buf, unsigned len);
 oled_frame_t oled_frame(const oled_settings_t *s, uint64_t idle_ms, bool home);

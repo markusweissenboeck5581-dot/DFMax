@@ -30,9 +30,14 @@ static unsigned value(const oled_settings_t *s, unsigned i) {
     return options[i].values[s->choice[i]];
 }
 
+void oled_step(oled_settings_t *s, unsigned i, int direction) {
+    if (i >= OLED_OPTIONS) return;
+    unsigned n = options[i].count;
+    s->choice[i] = (s->choice[i] + (direction < 0 ? n-1u : 1u)) % n;
+}
+
 void oled_cycle(oled_settings_t *s, unsigned i) {
-    if (i < OLED_OPTIONS)
-        s->choice[i] = (s->choice[i] + 1u) % options[i].count;
+    oled_step(s, i, 1);
 }
 
 void oled_label(const oled_settings_t *s, unsigned i, char *buf, unsigned len) {

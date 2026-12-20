@@ -662,7 +662,7 @@ static void load_and_init_dac_pio(const dspmax_runtime_config_t *cfg) {
     g_wire_bits = bits;
     const uint32_t osr_fs_hz = fs_hz * (uint32_t)osr_factor;
     const dac_tx_transport_t tr = dac_resolve_transport(cfg);
-    spectrum_configure(osr_fs_hz);
+    spectrum_configure(fs_hz, osr_factor);
     g_active_transport       = tr;
 
     g_block_input_frames     = input_frames_for_osr(osr_factor);
@@ -836,7 +836,7 @@ static void enable_all_pios_in_sync(void) {
         g_cfg.target_bus_fmt, g_cfg.target_topology, g_cfg.target_flags,
         g_cfg.output_bits, g_cfg.sample_rate_hz, g_cfg.osr_factor);
     if (g_rate_blocked) {
-        spectrum_configure(0);
+        spectrum_configure(0, 1);
         audio_dma_stop_tx(&g_audio_dma);
         relay_drop();
         return;

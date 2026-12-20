@@ -32,6 +32,12 @@ int main(void) {
     assert(cmd.id == UART_CMD_SET_OSR && cmd.arg.osr == 1);
 
     /* New Source / Target CLI grammar */
+    parse_line("13", &cmd);
+    assert(cmd.id == UART_CMD_MENU_DIGIT && cmd.arg.digit == 13);
+    parse_line("0", &cmd);
+    assert(cmd.id == UART_CMD_MENU_DIGIT && cmd.arg.digit == 0);
+    parse_line("12x", &cmd);
+    assert(cmd.id == UART_CMD_UNKNOWN);
     parse_line("shaper auto", &cmd);
     assert(cmd.id == UART_CMD_SET_SHAPER && cmd.arg.shaper == DSPMAX_SHAPER_AUTO);
     parse_line("source siggen", &cmd);

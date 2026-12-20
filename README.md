@@ -22,6 +22,16 @@ See [`docs/DFMAX_SPEC.md`](docs/DFMAX_SPEC.md) for the full architecture specifi
 
 ## Output spectrum
 
+Open **Signal Generator** from the main menu or **Source**. Choose a waveform
+and use **State** to start or stop output. Selecting a waveform while the
+generator is off leaves the current input active.
+
+Press to select a setting, then turn to adjust it immediately. Press again
+to leave editing. In rate, waveform, filter and oversampling lists, turning
+applies the highlighted choice and pressing returns. Changing the I2S rate
+manually disables Auto-Fs. Hold the button or use **Back** to return to the
+previous row. Changes remain active.
+
 Select **Visualizer** in the main menu to toggle between **FFT** and **Off**.
 The menu closes immediately to show the spectrum or the audio summary.
 **System → Save Config** saves the choice.
@@ -32,8 +42,10 @@ after interpolation, gain, dither and noise shaping. It measures the digital
 signal destined for the DAC. The display is independent of wire encoding,
 phase inversion, balanced outputs and the analog output stage.
 
-The foreground filters and downsamples the copy to 44.1 or 48 kHz, then
-uses a 2048-point Hann-windowed FFT. The 32 bars show peak-bin levels
+The upper limit shown on the OLED is half the selected or detected input
+rate (22.05 to 96 kHz). At 1x the analyzer uses a 2048-point Hann-windowed
+FFT. For oversampled output it retains twice the input rate and uses 4096
+points to preserve the same bin spacing and avoid roll-off at the limit. The 32 bars show peak-bin levels
 from −80 to 0 dBFS, combining stereo power so opposite phases remain visible.
 Bands follow a logarithmic scale with a one-bin minimum at low frequencies.
 Peak markers hold for 500 ms and levels fall at 20 dB/s. The display targets

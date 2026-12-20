@@ -6,7 +6,7 @@
 #include <string.h>
 
 /* One contiguous DAC-rate snapshot. Extra samples cover the FIR transients
- * of all three decimators. No audio buffer is borrowed or modified. */
+ * of the decimators. No audio buffer is borrowed or modified. */
 #define MAX_DECIM 8u
 #define CAPACITY ((SPECTRUM_N + 64u) * MAX_DECIM)
 #define FRAME_US 66667u
@@ -14,7 +14,7 @@
 enum { STOPPED, FILLING, READY };
 static _Atomic unsigned state;
 static bool enabled;
-static unsigned factor, needed, filled;
+static unsigned factor, needed, filled, fft_size;
 static uint32_t rate;
 static int32_t samples[2][CAPACITY];
 static uint64_t next_us, last_us, hold_until[SPECTRUM_BANDS];
@@ -22,7 +22,8 @@ static spectrum_levels_t levels;
 static unsigned edge[SPECTRUM_BANDS+1u];
 
 typedef struct { float re, im; } pair_t;
-static pair_t work[SPECTRUM_N], twiddle[SPECTRUM_N/2u];
+#define MAX_FFT (2u * SPECTRUM_N)
+static pair_t work[MAX_FFT], twiddle[MAX_FFT/2u];
 static bool tables_ready;
 
 /* The IRQ is the only writer during FILLING. READY hands ownership to
@@ -58,15 +59,20 @@ static void reset_levels(void) {
     levels.rms[0] = levels.rms[1] = SPECTRUM_FLOOR_DB;
 }
 
-void spectrum_configure(uint32_t output_hz) {
+void spectrum_configure(uint32_t input_hz, unsigned osr) {
     atomic_store_explicit(&state, STOPPED, memory_order_release);
-    factor = 1;
-    while (output_hz > 48000u && factor < MAX_DECIM) {
-        output_hz /= 2u;
-        factor *= 2u;
-    }
-    rate = (output_hz == 44100u || output_hz == 48000u) ? output_hz : 0;
-    needed = factor * (SPECTRUM_N + 64u);
+    const bool valid_rate = input_hz == 44100u || input_hz == 48000u ||
+                            input_hz == 88200u || input_hz == 96000u ||
+                            input_hz == 176400u || input_hz == 192000u;
+    rate = valid_rate && (osr == 1 || osr == 2 || osr == 4 || osr == 8) &&
+           input_hz * osr <= 384000u ? input_hz : 0;
+    /* Retain 2x when available so the decimator transition is above
+     * input Nyquist. Double the transform length to keep the same bins. */
+    factor = osr > 1 ? osr/2 : 1;
+    fft_size = osr > 1 ? MAX_FFT : SPECTRUM_N;
+    needed = rate ? osr * (SPECTRUM_N + 64u) : 0;
+    levels.nyquist_hz = rate/2;
+    memset(levels.tick_band, 0, sizeof levels.tick_band);
     reset_levels();
     arm();
 }
@@ -111,8 +117,8 @@ static unsigned halve(int32_t *a, unsigned count, const float *c, unsigned pairs
 
 static void init_tables(void) {
     if (tables_ready) return;
-    for (unsigned i = 0; i < SPECTRUM_N/2u; ++i) {
-        float t = TAU * i / SPECTRUM_N;
+    for (unsigned i = 0; i < MAX_FFT/2u; ++i) {
+        float t = TAU * i / MAX_FFT;
         twiddle[i] = (pair_t){cosf(t), -sinf(t)};
     }
     tables_ready = true;
@@ -122,19 +128,25 @@ static void band_edges(void) {
     /* Log-spaced edges, with at least one real bin in each bass band. */
     edge[0] = 1;
     for (unsigned b = 1; b < SPECTRUM_BANDS; ++b) {
-        float hz = 20.0f * powf(1000.0f, (float)b/SPECTRUM_BANDS);
+        float hz = 20.0f * powf(levels.nyquist_hz / 20.0f, (float)b/SPECTRUM_BANDS);
         unsigned k = (unsigned)ceilf(hz * SPECTRUM_N / rate);
         edge[b] = k > edge[b-1] ? k : edge[b-1]+1u;
     }
-    edge[SPECTRUM_BANDS] = (20000u*SPECTRUM_N)/rate + 1u;
+    edge[SPECTRUM_BANDS] = SPECTRUM_N/2u + 1u; /* include Fs/2 */
+    for (unsigned i = 0, hz = 100; i < 3; ++i, hz *= 10) {
+        unsigned k = (hz*SPECTRUM_N + rate/2u)/rate;
+        unsigned b = 0;
+        while (b+1u < SPECTRUM_BANDS && edge[b+1u] <= k) ++b;
+        levels.tick_band[i] = b;
+    }
 }
 
 /* Radix-2 FFT of L+iR. Summing the powers of bins k and N-k
  * cancels cross terms, including for opposite-polarity channels. */
 static void fft(void) {
-    for (unsigned width = 2; width <= SPECTRUM_N; width *= 2) {
-        unsigned half = width/2, step = SPECTRUM_N/width;
-        for (unsigned base = 0; base < SPECTRUM_N; base += width) {
+    for (unsigned width = 2; width <= fft_size; width *= 2) {
+        unsigned half = width/2, step = MAX_FFT/width;
+        for (unsigned base = 0; base < fft_size; base += width) {
             for (unsigned j = 0; j < half; ++j) {
                 pair_t a = work[base+j], b = work[base+j+half], w = twiddle[j*step];
                 float re = w.re*b.re - w.im*b.im, im = w.im*b.re + w.re*b.im;
@@ -169,21 +181,22 @@ bool spectrum_poll(uint64_t now_us) {
     /* Signed 24-bit DAC samples, post volume, dither and noise shaping. */
     float mean[2] = {0}, squares[2] = {0};
     for (unsigned ch = 0; ch < 2; ++ch) {
-        for (unsigned i = 0; i < SPECTRUM_N; ++i) {
+        for (unsigned i = 0; i < fft_size; ++i) {
             float x = samples[ch][i] * (1.0f / 8388608.0f);
             mean[ch] += x;
             squares[ch] += x*x;
         }
-        mean[ch] /= SPECTRUM_N;
-        levels.rms[ch] = fmaxf(db(squares[ch]/SPECTRUM_N), levels.rms[ch]-fall);
+        mean[ch] /= fft_size;
+        levels.rms[ch] = fmaxf(db(squares[ch]/fft_size), levels.rms[ch]-fall);
     }
     unsigned rev = 0;
-    for (unsigned i = 0; i < SPECTRUM_N; ++i) {
-        float cosine = i < SPECTRUM_N/2u ? twiddle[i].re : -twiddle[i-SPECTRUM_N/2u].re;
+    for (unsigned i = 0; i < fft_size; ++i) {
+        unsigned t = fft_size == MAX_FFT ? i : 2u*i;
+        float cosine = t < MAX_FFT/2u ? twiddle[t].re : -twiddle[t-MAX_FFT/2u].re;
         float hann = 0.5f * (1.0f-cosine);
         work[rev].re = hann * (samples[0][i]*(1.0f/8388608.0f) - mean[0]);
         work[rev].im = hann * (samples[1][i]*(1.0f/8388608.0f) - mean[1]);
-        unsigned bit = SPECTRUM_N/2u;
+        unsigned bit = fft_size/2u;
         while (bit && (rev & bit)) { rev ^= bit; bit >>= 1; }
         rev ^= bit;
     }
@@ -191,10 +204,14 @@ bool spectrum_poll(uint64_t now_us) {
     fft();
     for (unsigned b = 0; b < SPECTRUM_BANDS; ++b) {
         float p = 0.0f;
-        for (unsigned k = edge[b]; k < edge[b+1]; ++k)
-            p = fmaxf(p, power(work[k]) + power(work[SPECTRUM_N-k]));
+        for (unsigned k = edge[b]; k < edge[b+1]; ++k) {
+            /* At 1x the Nyquist bin is its own conjugate partner. */
+            float pair = (k == fft_size/2u) ? 0.5f * power(work[k])
+                : power(work[k]) + power(work[fft_size-k]);
+            p = fmaxf(p, pair);
+        }
         /* Peak bin with Hann coherent gain and stereo mean power. */
-        float v = db(p * (4.0f / (SPECTRUM_N*SPECTRUM_N)));
+        float v = db(p * (4.0f / (fft_size*fft_size)));
         levels.db[b] = fmaxf(v, levels.db[b]-fall);
         if (v >= levels.peak[b]) {
             levels.peak[b] = v;

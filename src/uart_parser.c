@@ -22,7 +22,7 @@
  *   diag   <on | off>
  *   gen    <off | sine | sweep | white | impulse | square | imd | jtest>
  *   gen    freq <Hz> | gen level <dBFS> | gen ch <both | left | right | invert>
- *   0..9   (Kurz-Auswahl innerhalb der Bedienmenue-Statemachine)
+ *   0..99  (Kurz-Auswahl innerhalb der Bedienmenue-Statemachine)
  * ============================================================================ */
 
 #include "uart_parser.h"
@@ -318,10 +318,12 @@ static void parse_line(const char *line, uart_cmd_t *cmd) {
     char *tok2 = strtok(NULL, " \t");
     char *tok3 = strtok(NULL, " \t");
 
-    /* Einzelne Ziffer ('0'..'9') fuer Menue-Navigation */
-    if (tok2 == NULL && strlen(tok1) == 1u && tok1[0] >= '0' && tok1[0] <= '9') {
+    /* Preset lists can have more than nine rows. */
+    long row;
+    if (!tok2 && strlen(tok1) <= 2 && isdigit((unsigned char)tok1[0]) &&
+        parse_strict_long(tok1, NULL, &row) && row >= 0 && row <= 99) {
         cmd->id        = UART_CMD_MENU_DIGIT;
-        cmd->arg.digit = (uint8_t)(tok1[0] - '0');
+        cmd->arg.digit = (uint8_t)row;
         return;
     }
 
