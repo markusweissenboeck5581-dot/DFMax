@@ -150,3 +150,28 @@ Folgende Architektur- und Taktparameter dürfen **ohne ausdrückliche Freigabe**
   - Standardmodus ASYNC, RX-FIFO-Zieltiefe standardmäßig 64 Stereo-Frames.
   - Dreistufiges FIR-Oversampling mit Q3.29-Signalen, Q2.30-Koeffizienten und 64-Bit-FIR-Akkumulatoren, Lautstärkeregelung Q0.31 und Noise-Shaping Q32.32.
 - Während zeitkritischer Benchmarks keine permanente SWD-Speicherabfrage. Beide Kerne frei laufen lassen. Register- und SRAM-Diagnosen zeitlich von der Messung trennen.
+
+## 11. Numerische DSP-Referenz und bitgenaue Vergleiche
+
+### 11.1 Referenz und Rundung
+
+- Für das Istverhalten gilt der ausgeführte C-Code des lokalen Checkouts. In `src/fir_filter.c` dient `double` dem Koeffizientenentwurf. Der FIR-Echtzeitpfad verwendet die Festkommaformate aus Abschnitt 10. Widersprüche zu Kommentaren, Entwurfsnotizen oder Sollvorgaben im Prüfbericht mit Fundstelle dokumentieren. Aus solchen Abweichungen allein keine Änderung des Signalpfads oder der Abnahmekriterien ableiten.
+- Bei einer unabhängigen Nachbildung von `convert_to_q30` mit 2³⁰ skalieren, auf ±2147483647 begrenzen und wie C-`llround` runden. Exakte Halbwerte werden von null weg gerundet. Python-`round()` wählt bei Gleichstand die gerade Zahl. Positive und negative Halbwerte sowie deren unmittelbare Nachbarn prüfen.
+- Die Laufzeitrundung für jede Stufe separat nachbilden. Beispielsweise ergibt `(acc + (INT64_C(1) << 29)) >> 30` bei arithmetischer Rechtsverschiebung für `acc = -2²⁹` den Wert 0. Die Rundungsregel des Koeffizientenentwurfs gilt hier nicht.
+
+### 11.2 Reproduzierbarkeit
+
+Bei numerischen Referenzvergleichen im Abschlussbericht nach Abschnitt 7 den geprüften Git-Stand einschließlich lokaler Änderungen, Host-Architektur, Compiler-Version, wirksame Flags und relevante Bibliotheksversionen festhalten. Bei Zielvergleichen auch die ARM-Toolchain angeben. Integerbreiten und das Verhalten bei Rechtsverschiebung negativer Werte unter C11 für die verglichenen Plattformen prüfen. Ein erfolgreicher UBSan-Lauf allein belegt keine Übereinstimmung mit dem RP2350.
+
+Bei Verdacht auf Gleitkommaeffekte einen zusätzlichen Host-Kontrolllauf mit `-fno-fast-math -ffp-contract=off` durchführen und die Ergebnisse getrennt ausweisen. Der reguläre Testlauf mit `tests/run_all_tests.sh` und der Release-Build bleiben verbindlich. Unterschiedliche mathematische Bibliotheken können auch bei gleichen Flags abweichende Ergebnisse liefern.
+
+### 11.3 Abnahme eines bitgenauen End-to-End-Vergleichs
+
+Wenn der Auftrag einen unabhängigen, bitgenauen PCM-Vergleich verlangt, zwei Läufe mit identischen Eingabedaten, Einstellungen, Anfangszuständen und Zufallsseeds auswerten.
+
+1. **Unabhängiger Lauf.** Koeffizienten unabhängig entwerfen und quantisieren. Die Q2.30-Werte mit den C-Werten vergleichen und den vollständigen PCM-Vergleich mit den unabhängig berechneten Koeffizienten durchführen.
+2. **Kontrolllauf.** Die aus der geprüften C-Implementierung exportierten Q2.30-Koeffizienten in der Referenz verwenden. So lässt sich die Laufzeitarithmetik getrennt vom Entwurf prüfen.
+
+Je Lauf die Anzahl verglichener und abweichender PCM-Wörter sowie die erste Abweichung mit Frame, Kanal, Soll- und Istwert angeben. Auch Differenzen von einem LSB bei Koeffizienten mit Profil, Stufe, Phase, Index und beiden Werten protokollieren. Rundung, Bibliothek oder Compiler nur bei nachgewiesener Ursache verantwortlich machen. Offene Ursachen als ungeklärt kennzeichnen.
+
+Die bitgenaue PCM-Abnahme setzt null abweichende Wörter im vollständigen unabhängigen Lauf voraus. Bei Abweichungen ist dieses Kriterium verfehlt, bei fehlenden Läufen bleibt die Prüfung unvollständig. Ein bestandener Kontrolllauf oder die regulären DSP-01-Tests allein ersetzen diesen Nachweis nicht.
